@@ -2,16 +2,14 @@
 
 | | |
 |---|---|
-| **Version** | 0.3 |
+| **Version** | 1.0 |
 | **Status** | Draft for review |
 | **Date Created** | 2026-12-06 |
 | **Last Updated** | 2026-12-06 |
 
 | Version | Date | Change |
 |---|---|---|
-| 0.1 | 2026-12-06 | Initial draft. Smart account owner authorized by ML-DSA-65. Supersedes the EOA premise of `0002` §1 and the non-goals in `0001` §3.11. |
-| 0.2 | 2026-12-06 | §1 records that `PhilaePayRouter` already accepts an ERC-1271 account and already pulls with `safeTransferFrom` under an allowance, so no router change and no session change is needed. §3.1 drops to three roles. §3.6 states no ERC-4337, no bundler, no EntryPoint, no `UserOperation`. New §3.4 covers account creation. §3.3 keeps only `isValidSignature` and `execute`. Verification plan adds creation tests. |
-| 0.3 | 2026-12-06 | New §3.0 states one answer for what is used: ML-DSA on chain, no ERC-4337, no bundler, no Alto, no EntryPoint, no UserOperation, no paymaster. Records that a contract account cannot produce an EIP-2612 permit, so the owner path is `execute(approve)` then `router.pay`. |
+| 1.0 | 2026-12-06 | Initial draft for review. Smart account holds the funds; the owner authorizes with ML-DSA-65 verified on chain through the router's existing ERC-1271 path. Supersedes the EOA premise of `0002` §1 and the non-goals in `0001` §3.11. §3.0 states what is and is not used: no ERC-4337, no EntryPoint, no bundler, no Alto, no `UserOperation`, no paymaster. §3.4 specifies account creation. Records that a contract account cannot produce an EIP-2612 permit, so the owner path is `execute(approve)` then `router.pay`. |
 
 ---
 
