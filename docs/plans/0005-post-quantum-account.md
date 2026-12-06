@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Version** | 0.2 |
+| **Version** | 0.3 |
 | **Status** | Draft for review |
 | **Date Created** | 2026-12-06 |
 | **Last Updated** | 2026-12-06 |
@@ -11,6 +11,7 @@
 |---|---|---|
 | 0.1 | 2026-12-06 | Initial draft. Smart account owner authorized by ML-DSA-65. Supersedes the EOA premise of `0002` §1 and the non-goals in `0001` §3.11. |
 | 0.2 | 2026-12-06 | §1 records that `PhilaePayRouter` already accepts an ERC-1271 account and already pulls with `safeTransferFrom` under an allowance, so no router change and no session change is needed. §3.1 drops to three roles. §3.6 states no ERC-4337, no bundler, no EntryPoint, no `UserOperation`. New §3.4 covers account creation. §3.3 keeps only `isValidSignature` and `execute`. Verification plan adds creation tests. |
+| 0.3 | 2026-12-06 | New §3.0 states one answer for what is used: ML-DSA on chain, no ERC-4337, no bundler, no Alto, no EntryPoint, no UserOperation, no paymaster. Records that a contract account cannot produce an EIP-2612 permit, so the owner path is `execute(approve)` then `router.pay`. |
 
 ---
 
@@ -53,6 +54,33 @@ The only thing missing is the contract account itself, and the fact that today `
 10. `forge test`, `forge fmt`, Shanghai opcode check and `make audit` pass with no unresolved high or medium finding.
 
 ## 3. Feature Description
+
+### 3.0 What we use, and what we do not
+
+This section exists because two different answers were given earlier. This is the only one that stands.
+
+| Question | Answer |
+|---|---|
+| Does ML-DSA require ERC-4337? | **No.** ML-DSA is a signature scheme. ERC-4337 is a transaction-entry standard. They are unrelated. |
+| Do we deploy an EntryPoint account? | **No.** |
+| Do we use a bundler or Alto? | **No.** |
+| Do we send `UserOperation` / `handleOps`? | **No.** |
+| Is a paymaster involved? | **No.** |
+| Where does the ML-DSA key live? | In the device vault, derived from the seed. |
+| Where is ML-DSA verified? | **On chain, inside the account contract**, reached by the router through ERC-1271. |
+| Who submits the transaction? | The existing relayer, with `RELAYER_PRIVATE_KEY`. |
+| Who holds funds? | The account contract. |
+| Does the router change? | **No.** It already uses `SignatureChecker` and `safeTransferFrom`. |
+| Does the agent session change? | **No.** It already keys on `payment.account`. |
+
+The one technical consequence that must be stated: **a contract account cannot produce an EIP-2612 permit**, because tUSD8's `permit` recovers an ECDSA signer with `ecrecover`. So the owner path for a smart account is:
+
+```text
+1. account.execute(tUSD8, 0, approve(router, amount), mlDsaSignature)
+2. router.pay(Pay, mlDsaSignature)
+```
+
+Step 1 sets the allowance the router requires at `_requireAllowance`. `payWithPermit` is only used by an EOA owner, never by the account.
 
 ### 3.1 Roles
 
