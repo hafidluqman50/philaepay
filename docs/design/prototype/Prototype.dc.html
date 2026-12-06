@@ -1,0 +1,608 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PhilaePay prototype</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;600&family=IBM+Plex+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0d0d0d}
+a{color:#ff6b5e}a:hover{color:#fff}
+@keyframes print{from{clip-path:inset(0 0 100% 0);transform:translateY(-8px)}to{clip-path:inset(0 0 0 0);transform:none}}
+@keyframes feed{from{opacity:0;filter:blur(3px);transform:translateY(-6px)}to{opacity:1;filter:none;transform:none}}
+@keyframes slip{0%{transform:translateY(-100%)}100%{transform:translateY(0)}}
+@keyframes ink{from{width:0}}
+@keyframes bump{0%{transform:translateY(0)}40%{transform:translateY(-4px) scale(1.12)}100%{transform:none}}
+@keyframes up{from{transform:translateY(100%)}to{transform:none}}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+@keyframes toast{0%{opacity:0;transform:translateY(-14px)}10%,85%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-6px)}}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes pop{0%{opacity:0;transform:scale(.5)}60%{transform:scale(1.1)}100%{opacity:1;transform:none}}
+@keyframes grow{from{width:0}}
+@keyframes shine{from{transform:translateX(-120%) skewX(-20deg)}to{transform:translateX(260%) skewX(-20deg)}}
+@keyframes deal{from{opacity:0;transform:translateY(24px) rotate(-3deg) scale(.96)}to{opacity:1;transform:none}}
+@keyframes orbit{to{transform:rotate(360deg)}}
+.scr{animation:print .5s cubic-bezier(.65,0,.35,1) both}
+.stg>*{animation:feed .35s steps(6,end) both}
+.stg>*:nth-child(1){animation-delay:.12s}.stg>*:nth-child(2){animation-delay:.2s}.stg>*:nth-child(3){animation-delay:.28s}.stg>*:nth-child(4){animation-delay:.36s}.stg>*:nth-child(5){animation-delay:.44s}.stg>*:nth-child(6){animation-delay:.52s}.stg>*:nth-child(7){animation-delay:.6s}.stg>*:nth-child(n+8){animation-delay:.68s}
+.odo{display:inline-flex;height:1.1em;overflow:hidden;line-height:1.1em;vertical-align:bottom}.odo .col{display:flex;flex-direction:column;transition:transform .9s cubic-bezier(.65,0,.35,1)}
+.navi{position:absolute;top:8px;height:44px;border-radius:9999px;background:#303030;transition:left .38s cubic-bezier(.65,0,.35,1)}
+.tab svg{transition:stroke .2s}.tab .act{animation:bump .4s ease both}
+.sw{width:44px;height:26px;border-radius:9999px;border:0;padding:3px;cursor:pointer;transition:background .25s;display:flex}.sw span{width:20px;height:20px;border-radius:9999px;background:#fff;transition:transform .25s cubic-bezier(.65,0,.35,1)}
+.cyc{height:4px;border-radius:9999px;background:#181818;overflow:hidden}.cyc span{display:block;height:100%;border-radius:9999px;animation:ink 1s cubic-bezier(.65,0,.35,1) both}
+.card{animation:deal .6s cubic-bezier(.65,0,.35,1) both;transition:transform .2s}.card:active{transform:scale(.98)}.card+.card{animation-delay:.12s}.shine{position:absolute;top:0;bottom:0;left:0;width:40%;background:linear-gradient(90deg,transparent,rgba(255,255,255,.12),transparent);animation:shine 1.6s ease .3s both;pointer-events:none}
+.bd{animation:fade .2s both;z-index:3}.sheet{animation:up .42s cubic-bezier(.65,0,.35,1) both;z-index:4}
+.toast{animation:toast 2.6s ease both}.spin{animation:spin .8s linear infinite}.pop{animation:pop .45s cubic-bezier(.2,.8,.2,1) both}
+.bar{animation:grow .8s cubic-bezier(.2,.8,.2,1) both}
+.b{font:600 14px 'IBM Plex Sans',sans-serif;letter-spacing:.4px;border:0;border-radius:4px;min-height:48px;padding:0 16px;cursor:pointer;transition:transform .12s,background .2s,opacity .2s;display:flex;align-items:center;justify-content:center;gap:8px}
+.b:active{transform:scale(.97)}
+.bp{background:#da291c;color:#fff}.bp:hover{background:#b01e0a}
+.bg{background:transparent;color:#fff;box-shadow:inset 0 0 0 1px #666}.bg:hover{background:#303030}
+.bw{background:#fff;color:#181818}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 0;border:0;border-bottom:1px solid #303030;background:none;color:#fff;font:inherit;width:100%;text-align:left;cursor:pointer;transition:background .2s}
+.li:hover{background:#202020}
+.ey{font-size:12px;font-weight:600;letter-spacing:.6px;text-transform:uppercase;color:#969696}
+.h1{margin:0;font-weight:300;font-size:30px;line-height:36px;letter-spacing:-.3px}
+.ok{font-size:11px;font-weight:600;letter-spacing:.4px;border-radius:4px;background:rgba(3,144,74,.2);color:#5fd28f;padding:3px 8px}
+.no{font-size:11px;font-weight:600;letter-spacing:.4px;border-radius:4px;color:#969696;padding:3px 8px;box-shadow:inset 0 0 0 1px #666}
+.mono{font:400 12px 'IBM Plex Mono',monospace}
+.in{height:48px;border:0;border-radius:4px;background:#303030;padding:0 14px;font:400 16px 'IBM Plex Sans',sans-serif;color:#fff;box-shadow:inset 0 -1px 0 #666;width:100%;box-sizing:border-box;transition:box-shadow .2s}
+.in:focus{outline:0;box-shadow:inset 0 0 0 2px #da291c}
+.chip{font:400 15px 'IBM Plex Sans',sans-serif;border:0;border-radius:4px;min-height:44px;cursor:pointer;transition:background .2s,color .2s,transform .12s}
+.chip:active{transform:scale(.96)}
+.tab{flex:1;background:none;border:0;cursor:pointer;font:600 11px 'IBM Plex Sans',sans-serif;letter-spacing:.4px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding-top:8px;transition:color .2s;z-index:1}
+.dots{display:flex;gap:6px}.dots span{height:4px;border-radius:9999px;transition:width .3s,background .3s}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</helmet>
+<div style="width:390px;height:844px;position:relative;overflow:hidden;background:#181818;color:#fff;font-family:'IBM Plex Sans',sans-serif;letter-spacing:.16px">
+
+<!-- ONBOARDING -->
+<sc-if value="{{ isWelcome }}" hint-placeholder-val="{{ true }}">
+<div class="scr" style="height:100%;box-sizing:border-box;padding:28px 22px 32px;display:flex;flex-direction:column">
+<div style="font-weight:600;font-size:18px">Philae<span style="color:#da291c">Pay</span></div>
+<div style="flex-grow:1;display:flex;align-items:center;justify-content:center">
+<div style="position:relative;width:220px;height:230px" aria-hidden="true">
+<div style="position:absolute;top:0;left:0;right:0;height:26px;border-radius:6px;background:#303030;box-shadow:inset 0 -2px 0 #0d0d0d"></div>
+<div style="position:absolute;top:22px;left:20px;right:20px;height:200px;overflow:hidden">
+<div style="background:#f4f1ea;color:#181818;padding:16px 14px;display:flex;flex-direction:column;gap:8px;animation:slip 2.4s cubic-bezier(.65,0,.35,1) .3s both">
+<div style="font-weight:600;font-size:13px">HARVEST MARKET</div>
+<div style="height:1px;background:repeating-linear-gradient(90deg,#181818 0 4px,transparent 4px 8px)"></div>
+<div class="row" style="font-size:12px"><span>Rice 5 kg</span><span>0.025</span></div>
+<div class="row" style="font-size:12px"><span>Eggs, dozen</span><span>0.010</span></div>
+<div class="row" style="font-size:12px"><span>Olive oil 1 L</span><span>0.005</span></div>
+<div class="row" style="font-size:13px;font-weight:600"><span>TOTAL</span><span>0.040</span></div>
+<div style="font-size:10px;color:#03904a;font-weight:600;letter-spacing:.4px">✓ SIGNED · ML-DSA-65</div>
+</div>
+</div>
+</div>
+</div>
+<div class="stg" style="display:flex;flex-direction:column;gap:12px">
+<h1 class="h1" style="font-size:36px;line-height:42px">Payments you can actually read.</h1>
+<p style="margin:0;font-size:15px;line-height:1.5;color:#969696">Every payment carries a receipt from the merchant. You and your agent see where the money went.</p>
+<button class="b bp" style="margin-top:12px" onClick="{{ goEmail }}">Continue with email</button>
+<button class="b bg" onClick="{{ goWallet }}">Connect a wallet</button>
+<div style="font-size:12px;color:#969696;text-align:center">Aevum testnet · test money only</div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ inEmailFlow }}" hint-placeholder-val="{{ false }}">
+<div style="position:absolute;top:0;left:0;right:0;padding:24px 22px 0;display:flex;align-items:center;justify-content:space-between;z-index:2">
+<button class="b bg" style="min-height:36px;padding:0 12px" onClick="{{ back }}">← Back</button>
+<div class="dots"><sc-for list="{{ dots }}" as="d" hint-placeholder-count="5"><span style="width:{{ d.w }};background:{{ d.bg }}"></span></sc-for></div>
+</div>
+</sc-if>
+
+<sc-if value="{{ isEmail }}" hint-placeholder-val="{{ false }}">
+<div class="scr stg" style="height:100%;box-sizing:border-box;padding:96px 22px 32px;display:flex;flex-direction:column;gap:14px">
+<div class="ey" style="color:#da291c">Step 1 · Sign in</div>
+<h1 class="h1">What's your email?</h1>
+<p style="margin:0;font-size:14px;line-height:1.5;color:#969696">Email is how we find your account and send reminders. It never holds your money or your key.</p>
+<label style="display:flex;flex-direction:column;gap:6px;font-size:12px;color:#969696">Email<input class="in" type="email" value="luqman@example.com"></label>
+<div style="flex-grow:1"></div>
+<button class="b bp" onClick="{{ goCode }}">Send code</button>
+</div>
+</sc-if>
+
+<sc-if value="{{ isCode }}" hint-placeholder-val="{{ false }}">
+<div class="scr stg" style="height:100%;box-sizing:border-box;padding:96px 22px 32px;display:flex;flex-direction:column;gap:14px">
+<div class="ey" style="color:#da291c">Step 2 · Verify</div>
+<h1 class="h1">Enter the 6-digit code</h1>
+<p style="margin:0;font-size:14px;color:#969696">Sent to luqman@example.com</p>
+<div style="display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px">
+<sc-for list="{{ code }}" as="c" hint-placeholder-count="6"><span style="height:56px;border-radius:4px;background:#303030;display:flex;align-items:center;justify-content:center;font-weight:300;font-size:26px;box-shadow:{{ c.ring }}">{{ c.d }}</span></sc-for>
+</div>
+<button class="b bg" style="align-self:flex-start;min-height:36px;padding:0 12px;font-weight:400" onClick="{{ fillCode }}">Paste code from email</button>
+<div style="flex-grow:1"></div>
+<button class="b bp" style="opacity:{{ codeOpacity }}" onClick="{{ goSeed }}">Verify</button>
+</div>
+</sc-if>
+
+<sc-if value="{{ isSeed }}" hint-placeholder-val="{{ false }}">
+<div class="scr stg" style="height:100%;box-sizing:border-box;padding:96px 22px 32px;display:flex;flex-direction:column;gap:14px">
+<div class="ey" style="color:#da291c">Step 3 · Your key</div>
+<h1 class="h1">Your recovery phrase</h1>
+<p style="margin:0;font-size:14px;line-height:1.5;color:#969696">Made on this device and shown once. PhilaePay never sees it. Write it down on paper.</p>
+<div style="position:relative">
+<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;filter:{{ seedBlur }};transition:filter .4s">
+<sc-for list="{{ words }}" as="w" hint-placeholder-count="12"><span style="background:#303030;border-radius:8px;padding:9px 10px;font-size:14px"><span class="mono" style="color:#969696">{{ w.n }}</span> {{ w.t }}</span></sc-for>
+</div>
+<sc-if value="{{ seedHidden }}" hint-placeholder-val="{{ true }}"><button class="b bw" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)" onClick="{{ revealSeed }}">Tap to reveal</button></sc-if>
+</div>
+<div style="flex-grow:1"></div>
+<button class="b bp" style="opacity:{{ seedOpacity }}" onClick="{{ goConfirm }}">I wrote it down</button>
+</div>
+</sc-if>
+
+<sc-if value="{{ isConfirm }}" hint-placeholder-val="{{ false }}">
+<div class="scr stg" style="height:100%;box-sizing:border-box;padding:96px 22px 32px;display:flex;flex-direction:column;gap:16px">
+<div class="ey" style="color:#da291c">Step 4 · Check</div>
+<h1 class="h1">Pick the right words</h1>
+<sc-for list="{{ quiz }}" as="q" hint-placeholder-count="3">
+<div style="display:flex;flex-direction:column;gap:8px">
+<div style="font-size:14px;color:#969696">Word #{{ q.n }}</div>
+<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">
+<sc-for list="{{ q.opts }}" as="o" hint-placeholder-count="3"><button class="chip" style="background:{{ o.bg }};color:{{ o.fg }}" onClick="{{ o.pick }}">{{ o.t }}</button></sc-for>
+</div>
+</div>
+</sc-for>
+<div style="font-size:13px;color:{{ quizMsgColor }}">{{ quizMsg }}</div>
+<div style="flex-grow:1"></div>
+<button class="b bp" style="opacity:{{ quizOpacity }}" onClick="{{ goPassword }}">Continue</button>
+</div>
+</sc-if>
+
+<sc-if value="{{ isPassword }}" hint-placeholder-val="{{ false }}">
+<div class="scr stg" style="height:100%;box-sizing:border-box;padding:96px 22px 32px;display:flex;flex-direction:column;gap:14px">
+<div class="ey" style="color:#da291c">Step 5 · Lock this device</div>
+<h1 class="h1">Set a device password</h1>
+<p style="margin:0;font-size:14px;line-height:1.5;color:#969696">It encrypts your key on this phone. Use 12 characters or more.</p>
+<label style="display:flex;flex-direction:column;gap:6px;font-size:12px;color:#969696">Password<input class="in" type="password" value="{{ pw }}" onChange="{{ setPw }}" placeholder="12+ characters"></label>
+<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px"><sc-for list="{{ strength }}" as="s" hint-placeholder-count="4"><span style="height:4px;border-radius:9999px;background:{{ s.bg }};transition:background .3s"></span></sc-for></div>
+<div style="font-size:13px;color:#969696">{{ pwHint }}</div>
+<label style="display:flex;gap:10px;align-items:flex-start;font-size:14px;line-height:1.4;color:#c8c8c8"><input type="checkbox" checked="{{ ack }}" onChange="{{ toggleAck }}" style="margin-top:2px;accent-color:#da291c">If I lose this phone and my recovery phrase, my funds are gone. PhilaePay cannot recover them.</label>
+<div style="flex-grow:1"></div>
+<button class="b bp" style="opacity:{{ pwOpacity }}" onClick="{{ goReady }}">Create account</button>
+</div>
+</sc-if>
+
+<sc-if value="{{ isUnlock }}" hint-placeholder-val="{{ false }}">
+<div class="scr stg" style="height:100%;box-sizing:border-box;padding:96px 22px 32px;display:flex;flex-direction:column;gap:14px">
+<div class="ey" style="color:#da291c">Locked</div>
+<h1 class="h1">Welcome back</h1>
+<p style="margin:0;font-size:14px;line-height:1.5;color:#969696">Enter your device password to sign payments on this phone.</p>
+<span class="mono" style="align-self:flex-start;background:#303030;border-radius:4px;padding:6px 10px;color:#fff">0x7a1c…f09e</span>
+<label style="display:flex;flex-direction:column;gap:6px;font-size:12px;color:#969696">Device password<input class="in" type="password" value="{{ upw }}" onChange="{{ setUpw }}" placeholder="12+ characters"></label>
+<div style="font-size:13px;color:#969696">{{ unlockMsg }}</div>
+<div style="flex-grow:1"></div>
+<button class="b bp" style="opacity:{{ unlockOpacity }}" onClick="{{ doUnlock }}">Unlock</button>
+<button class="b bg" onClick="{{ restoreHint }}">Restore with recovery phrase</button>
+</div>
+</sc-if>
+
+<sc-if value="{{ isWallet }}" hint-placeholder-val="{{ false }}">
+<div class="scr stg" style="height:100%;box-sizing:border-box;padding:24px 22px 32px;display:flex;flex-direction:column;gap:14px">
+<button class="b bg" style="align-self:flex-start;min-height:36px;padding:0 12px" onClick="{{ back }}">← Back</button>
+<h1 class="h1" style="margin-top:20px">Connect a wallet</h1>
+<p style="margin:0;font-size:14px;line-height:1.5;color:#969696">Your wallet address becomes your account. Funds stay in your wallet.</p>
+<sc-for list="{{ wallets }}" as="wl" hint-placeholder-count="3">
+<button class="li" style="padding:16px 14px;background:#303030;border-radius:8px;border:0" onClick="{{ wl.pick }}"><span style="display:flex;gap:12px;align-items:center"><span style="width:32px;height:32px;border-radius:8px;background:#181818;display:flex;align-items:center;justify-content:center;font-weight:600">{{ wl.i }}</span>{{ wl.name }}</span><span style="color:#969696">→</span></button>
+</sc-for>
+<sc-if value="{{ connecting }}" hint-placeholder-val="{{ false }}">
+<div class="pop" style="display:flex;flex-direction:column;gap:12px;background:#202020;border-radius:8px;padding:16px">
+<sc-for list="{{ wsteps }}" as="st" hint-placeholder-count="3">
+<div class="row" style="justify-content:flex-start"><sc-if value="{{ st.done }}" hint-placeholder-val="{{ false }}"><span class="pop" style="width:20px;height:20px;border-radius:9999px;background:#03904a;display:flex;align-items:center;justify-content:center;font-size:12px">✓</span></sc-if><sc-if value="{{ st.busy }}" hint-placeholder-val="{{ true }}"><span class="spin" style="width:16px;height:16px;margin:2px;border-radius:9999px;border:2px solid #666;border-top-color:#da291c"></span></sc-if><sc-if value="{{ st.wait }}" hint-placeholder-val="{{ false }}"><span style="width:16px;height:16px;margin:2px;border-radius:9999px;border:2px solid #303030"></span></sc-if><span style="font-size:14px;color:{{ st.color }}">{{ st.label }}</span></div>
+</sc-for>
+</div>
+</sc-if>
+</div>
+</sc-if>
+
+<sc-if value="{{ isReady }}" hint-placeholder-val="{{ false }}">
+<div class="scr" style="height:100%;box-sizing:border-box;padding:28px 22px 32px;display:flex;flex-direction:column;gap:14px">
+<div style="flex-grow:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center">
+<span class="pop" style="width:72px;height:72px;border-radius:9999px;background:#03904a;display:flex;align-items:center;justify-content:center;font-size:32px">✓</span>
+<h1 class="h1">Your account is ready</h1>
+<div class="mono" style="font-size:14px;background:#303030;border-radius:4px;padding:8px 12px">0x7a1c…f09e</div>
+<p style="margin:0;font-size:14px;line-height:1.5;color:#969696;max-width:300px">This address is your account number. Share it to get paid, or add test money from Receive.</p>
+</div>
+<button class="b bp" onClick="{{ goHome }}">Open PhilaePay</button>
+</div>
+</sc-if>
+
+<!-- APP -->
+<sc-if value="{{ isHome }}" hint-placeholder-val="{{ false }}">
+<div class="scr" style="height:100%;box-sizing:border-box;padding:24px 22px 96px;display:flex;flex-direction:column;gap:16px;overflow:auto">
+<div class="row"><span style="font-weight:600;font-size:18px">Philae<span style="color:#da291c">Pay</span></span><button aria-label="Lock" onClick="{{ lockApp }}" style="width:32px;height:32px;border:0;padding:0;cursor:pointer;color:#fff;border-radius:9999px;background:#303030;display:flex;align-items:center;justify-content:center;font:600 13px 'IBM Plex Sans',sans-serif">L</button></div>
+<div class="stg" style="display:flex;flex-direction:column;gap:16px">
+<div>
+<div style="display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;margin:0 -22px;padding:4px 22px 8px;scrollbar-width:none" onScroll="{{ onCardScroll }}">
+<div class="card" style="flex:0 0 300px;scroll-snap-align:start;height:186px;border-radius:12px;background:#000;box-shadow:inset 0 0 0 1px #303030;padding:18px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between;position:relative;overflow:hidden">
+<span class="shine" aria-hidden="true"></span>
+<div class="row"><span style="font-weight:600;font-size:16px">Philae<span style="color:#da291c">Pay</span></span><span style="font-size:11px;font-weight:600;letter-spacing:.6px;color:#969696">tUSD8 · AEVUM</span></div>
+<div class="row" style="align-items:flex-end">
+<div><div style="font-size:11px;letter-spacing:.6px;color:#969696;font-weight:600">BALANCE</div><div style="font-weight:300;font-size:42px;line-height:1.1" aria-label="{{ balance }} tUSD8"><sc-for list="{{ balChars }}" as="ch" hint-placeholder-count="4"><sc-if value="{{ ch.digit }}" hint-placeholder-val="{{ true }}"><span class="odo" aria-hidden="true"><span class="col" style="transform:translateY(-{{ ch.y }}em)"><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span></span></span></sc-if><sc-if value="{{ ch.dot }}" hint-placeholder-val="{{ false }}"><span aria-hidden="true">.</span></sc-if></sc-for></div></div>
+<span aria-hidden="true" style="width:38px;height:28px;border-radius:6px;background:#3a3a3a;box-shadow:inset 0 0 0 1px #666;display:grid;grid-template-columns:1fr 1fr;gap:2px;padding:4px;box-sizing:border-box"><span style="border:1px solid #666;border-radius:2px"></span><span style="border:1px solid #666;border-radius:2px"></span></span>
+</div>
+<div class="row"><span class="mono" style="font-size:14px;letter-spacing:1px;color:#c8c8c8">0x7a1c •••• •••• f09e</span><span style="font-size:11px;font-weight:600;letter-spacing:.6px;color:#969696">MAIN</span></div>
+</div>
+<button class="card" onClick="{{ goAgent }}" style="flex:0 0 300px;scroll-snap-align:start;height:186px;border:0;border-radius:12px;background:#da291c;color:#fff;padding:18px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between;text-align:left;cursor:pointer;position:relative;overflow:hidden;font-family:inherit;filter:{{ agentCardFilter }};transition:filter .4s">
+<span class="shine" aria-hidden="true" style="animation-delay:.5s"></span>
+<div class="row" style="width:100%"><span style="font-weight:600;font-size:16px">Philae agent</span><span style="font-size:11px;font-weight:600;letter-spacing:.6px">{{ agentCardStatus }}</span></div>
+<div style="width:100%"><div class="row" style="font-size:13px"><span>Spent 0.085 of 0.30</span><span>bills &amp; subscriptions</span></div><div style="height:4px;border-radius:9999px;background:rgba(0,0,0,.3);margin-top:8px"><div class="bar" style="width:28%;height:100%;border-radius:9999px;background:#fff"></div></div></div>
+<div class="row" style="width:100%"><span class="mono" style="font-size:14px;letter-spacing:1px">SESSION 0x5e3b ••• 91a0</span><span style="font-size:11px;font-weight:600;letter-spacing:.6px">THRU 12/31</span></div>
+<sc-if value="{{ revoked }}" hint-placeholder-val="{{ false }}"><span class="pop" style="position:absolute;right:18px;top:64px;transform:rotate(-8deg);border:2px solid #fff;border-radius:4px;padding:4px 10px;font-weight:600;letter-spacing:1.6px">REVOKED</span></sc-if>
+</button>
+<div style="flex:0 0 300px;scroll-snap-align:start;height:186px;border-radius:12px;box-shadow:inset 0 0 0 1px #666;background:repeating-linear-gradient(135deg,transparent 0 10px,#202020 10px 11px);padding:18px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between">
+<span style="font-weight:600;font-size:16px">Physical card</span>
+<span style="font-size:14px;line-height:1.45;color:#c8c8c8">A card partner spends from the same wallet with its own limit. Card payments arrive with merchant data for your statement.</span>
+<span class="no" style="align-self:flex-start">Roadmap · not in demo</span>
+</div>
+</div>
+<div style="display:flex;justify-content:center;gap:6px;margin-top:6px"><sc-for list="{{ cardDots }}" as="cd" hint-placeholder-count="3"><span style="height:4px;border-radius:9999px;width:{{ cd.w }};background:{{ cd.bg }};transition:width .3s,background .3s"></span></sc-for></div>
+<div style="font-size:13px;color:#969696;margin-top:8px">November · out {{ spent }} · in {{ earned }}</div>
+</div>
+<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px"><button class="b bp" onClick="{{ openPay }}">Pay</button><button class="b bg" onClick="{{ goReceive }}">Receive</button><button class="b bg" onClick="{{ goStatement }}">Statement</button></div>
+<sc-if value="{{ showAgentCard }}" hint-placeholder-val="{{ true }}">
+<div style="background:#303030;border-radius:8px;padding:16px;box-shadow:inset 3px 0 0 #da291c">
+<div class="ey" style="color:#ff6b5e">From your agent</div>
+<div style="font-size:18px;line-height:1.35;margin-top:8px">CloudBox renews in 2 days. You haven't opened it since 9 Nov. Stop it?</div>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px"><button class="b bw" onClick="{{ stopCloudbox }}">Stop it</button><button class="b bg" onClick="{{ keepCloudbox }}">Keep</button></div>
+</div>
+</sc-if>
+<div class="ey">Recent</div>
+<div>
+<sc-for list="{{ recent }}" as="r" hint-placeholder-count="3">
+<button class="li" onClick="{{ r.open }}"><div><div style="font-weight:600;font-size:15px">{{ r.name }}</div><div style="font-size:13px;color:#969696">{{ r.sub }}</div></div><div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px"><span style="color:{{ r.color }}">{{ r.amount }}</span><sc-if value="{{ r.verified }}" hint-placeholder-val="{{ true }}"><span class="ok">Verified</span></sc-if><sc-if value="{{ r.unverified }}" hint-placeholder-val="{{ false }}"><span class="no">No receipt</span></sc-if></div></button>
+</sc-for>
+</div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ isReceive }}" hint-placeholder-val="{{ false }}">
+<div class="scr" style="height:100%;box-sizing:border-box;padding:24px 22px 96px;display:flex;flex-direction:column;gap:14px;overflow:auto">
+<div class="row"><button class="b bg" style="min-height:36px;padding:0 12px" onClick="{{ goHome }}">← Back</button><span class="ey">Receive</span></div>
+<div class="stg" style="display:flex;flex-direction:column;gap:14px">
+<h1 class="h1">Get paid in tUSD8</h1>
+<div style="background:#fff;border-radius:8px;padding:16px;align-self:center">
+<div role="img" aria-label="QR code for your address" style="display:grid;grid-template-columns:repeat(21,8px);grid-auto-rows:8px">
+<sc-for list="{{ qr }}" as="q" hint-placeholder-count="441"><span style="background:{{ q }}"></span></sc-for>
+</div>
+</div>
+<div style="background:#303030;border-radius:8px;padding:12px 14px;display:flex;align-items:center;justify-content:space-between;gap:12px">
+<div><div class="ey">Your address</div><div class="mono" style="font-size:13px;margin-top:4px;color:#fff">0x7a1c…4b2d…f09e</div></div>
+<button class="b bw" style="min-height:40px" onClick="{{ copyAddr }}">{{ copyLabel }}</button>
+</div>
+<div style="font-size:13px;line-height:1.45;color:#969696">Aevum testnet only. Send tUSD8 here. Other networks or tokens will be lost.</div>
+<div style="background:#202020;border-radius:8px;padding:16px;box-shadow:inset 0 0 0 1px #303030;display:flex;flex-direction:column;gap:10px">
+<div class="row"><span style="font-weight:600">Test money</span><span class="no">Testnet</span></div>
+<div style="font-size:14px;color:#969696">Add 0.10 tUSD8 from the demo faucet. Once per address.</div>
+<button class="b bp" style="opacity:{{ faucetOpacity }}" onClick="{{ claimFaucet }}"><sc-if value="{{ faucetBusy }}" hint-placeholder-val="{{ false }}"><span class="spin" style="width:14px;height:14px;border-radius:9999px;border:2px solid rgba(255,255,255,.4);border-top-color:#fff"></span></sc-if>{{ faucetLabel }}</button>
+</div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ isBills }}" hint-placeholder-val="{{ false }}">
+<div class="scr" style="height:100%;box-sizing:border-box;padding:24px 22px 100px;display:flex;flex-direction:column;gap:14px;overflow:auto">
+<div class="row"><span style="font-weight:600;font-size:18px">Bills</span><span class="ey">Running</span></div>
+<div class="stg" style="display:flex;flex-direction:column;gap:14px">
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+<div style="background:#303030;border-radius:8px;padding:12px"><div class="ey">Per month</div><div style="font-weight:300;font-size:28px">{{ billTotal }}</div></div>
+<div style="background:#303030;border-radius:8px;padding:12px"><div class="ey">Next 7 days</div><div style="font-weight:300;font-size:28px">{{ billSoon }}</div></div>
+</div>
+<sc-for list="{{ bills }}" as="bl" hint-placeholder-count="5">
+<div style="background:#202020;border-radius:8px;box-shadow:inset 3px 0 0 {{ bl.edge }};overflow:hidden">
+<button class="li" style="border:0;padding:14px 16px;align-items:flex-start" onClick="{{ bl.toggle }}">
+<div style="display:flex;flex-direction:column;gap:4px;flex:1;min-width:0">
+<div class="row"><span style="font-weight:600;font-size:15px">{{ bl.name }}</span><span style="font-weight:600">{{ bl.price }}</span></div>
+<div class="row" style="font-size:13px;color:#969696"><span>{{ bl.meta }}</span><span style="color:{{ bl.statusColor }}">{{ bl.status }}</span></div>
+<div class="cyc" style="margin-top:6px"><span style="width:{{ bl.cycle }};background:{{ bl.edge }}"></span></div>
+<div style="font-size:12px;color:#969696">{{ bl.next }}</div>
+</div>
+</button>
+<sc-if value="{{ bl.open }}" hint-placeholder-val="{{ false }}">
+<div class="stg" style="padding:0 16px 16px;display:flex;flex-direction:column;gap:10px;border-top:1px solid #303030">
+<div style="font-size:13px;color:#969696;padding-top:12px">Last 3 charges, from verified receipts</div>
+<div style="display:flex;gap:8px"><sc-for list="{{ bl.history }}" as="h" hint-placeholder-count="3"><span style="flex:1;background:#303030;border-radius:4px;padding:8px;font-size:13px;text-align:center"><span style="display:block;color:#969696;font-size:11px">{{ h.m }}</span>{{ h.v }}</span></sc-for></div>
+<div class="row"><span style="font-size:14px">Agent pays automatically</span><button class="sw" aria-label="Autopay" style="background:{{ bl.swBg }}" onClick="{{ bl.flip }}"><span style="transform:{{ bl.swX }}"></span></button></div>
+<sc-if value="{{ bl.canStop }}" hint-placeholder-val="{{ true }}"><button class="b bg" onClick="{{ bl.stop }}">Stop this subscription</button></sc-if>
+</div>
+</sc-if>
+</div>
+</sc-for>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ isStatement }}" hint-placeholder-val="{{ false }}">
+<div class="scr" style="height:100%;box-sizing:border-box;padding:24px 22px 96px;display:flex;flex-direction:column;gap:16px">
+<div class="row"><span style="font-weight:600;font-size:18px">Statement</span><span class="ey">Nov 2026</span></div>
+<div class="stg" style="display:flex;flex-direction:column;gap:16px">
+<h1 class="h1">You spent 12% more than in October</h1>
+<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">
+<div style="background:#303030;border-radius:8px;padding:12px"><div class="ey">In</div><div style="font-weight:300;font-size:26px">{{ earned }}</div></div>
+<div style="background:#303030;border-radius:8px;padding:12px"><div class="ey">Out</div><div style="font-weight:300;font-size:26px">{{ spent }}</div></div>
+<div style="background:#da291c;border-radius:8px;padding:12px"><div class="ey" style="color:#fff">Net</div><div style="font-weight:300;font-size:26px">{{ net }}</div></div>
+</div>
+<div style="display:flex;height:6px;gap:3px"><span class="bar" style="width:42%;background:#da291c;border-radius:9999px"></span><span class="bar" style="width:28%;background:#fff;border-radius:9999px;animation-delay:.1s"></span><span class="bar" style="width:17%;background:#969696;border-radius:9999px;animation-delay:.2s"></span><span class="bar" style="width:13%;background:#303030;border-radius:9999px;animation-delay:.3s"></span></div>
+<div>
+<div class="li" style="cursor:default"><span>Subscriptions, 5</span><span>0.15</span></div>
+<div class="li" style="cursor:default"><span>Groceries, 6</span><span>0.10</span></div>
+<div class="li" style="cursor:default"><span>Utilities, 1</span><span>0.06</span></div>
+<div class="li" style="cursor:default;border-bottom:0"><span>No receipt, 1</span><span>0.05</span></div>
+</div>
+<div style="background:#303030;border-radius:8px;padding:16px;display:flex;flex-direction:column;gap:8px"><div class="ey">Who paid</div><div class="row"><span>You</span><span>0.275</span></div><div class="row"><span>Philae agent, 3 payments</span><span>0.085</span></div></div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ isReceipt }}" hint-placeholder-val="{{ false }}">
+<div class="scr" style="height:100%;box-sizing:border-box;padding:24px 22px 96px;display:flex;flex-direction:column;gap:14px">
+<div class="row"><button class="b bg" style="min-height:36px;padding:0 12px" onClick="{{ goHome }}">← Back</button><span class="no">Demo merchant</span></div>
+<div class="stg" style="display:flex;flex-direction:column;gap:14px">
+<div><div class="ey" style="color:#da291c">Groceries</div><h1 class="h1" style="margin-top:8px">Harvest Market</h1><div style="font-size:13px;color:#969696;margin-top:4px">2 Dec 2026, 08:12 · paid by you</div></div>
+<div style="font-weight:300;font-size:52px;line-height:1.1">0.040<span style="font-size:16px;font-weight:400;color:#969696"> tUSD8</span></div>
+<div style="background:#303030;border-radius:8px;padding:4px 16px">
+<div class="li" style="cursor:default"><span>Rice 5 kg</span><span>0.025</span></div>
+<div class="li" style="cursor:default"><span>Eggs, dozen</span><span>0.010</span></div>
+<div class="li" style="cursor:default;border-bottom:0"><span>Olive oil 1 L</span><span>0.005</span></div>
+</div>
+<div style="background:#303030;border-radius:8px;padding:16px;box-shadow:inset 3px 0 0 #03904a;display:flex;flex-direction:column;gap:8px">
+<div class="row"><span style="font-weight:600;display:flex;gap:8px;align-items:center"><span class="pop" style="width:20px;height:20px;border-radius:9999px;background:#03904a;display:flex;align-items:center;justify-content:center;font-size:12px">✓</span>Verified receipt</span><span class="ok">Post-quantum</span></div>
+<div style="font-size:14px;line-height:1.45;color:#c8c8c8">Signed by the merchant with ML-DSA-65, checked against the key registered when you paid, bound to this transfer on Aevum.</div>
+<div style="display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:12px;color:#969696"><span>Digest</span><span class="mono" style="color:#fff">0x9f2c…e4c2</span><span>Merchant key</span><span class="mono" style="color:#fff">0x31d0…88aa @ 3402118</span></div>
+</div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ isAgent }}" hint-placeholder-val="{{ false }}">
+<div class="scr" style="height:100%;box-sizing:border-box;padding:24px 22px 96px;display:flex;flex-direction:column;gap:14px">
+<div class="row"><span style="font-weight:600;font-size:18px">Philae agent</span><span class="ey" style="color:{{ agentStatusColor }}">● {{ agentStatus }}</span></div>
+<div class="stg" style="display:flex;flex-direction:column;gap:14px">
+<div style="font-weight:300;font-size:26px;line-height:32px">You spent <span style="color:#da291c">0.06 more</span> than you earned.</div>
+<div>
+<sc-for list="{{ subs }}" as="s" hint-placeholder-count="4">
+<div class="li" style="cursor:default;padding:10px 0"><div><div style="font-weight:600">{{ s.name }}</div><div style="font-size:13px;color:{{ s.color }}">{{ s.note }}</div></div><span>{{ s.price }}</span></div>
+</sc-for>
+</div>
+<div style="background:#303030;border-radius:8px;padding:14px 16px"><div class="ey">Standing instruction</div><div style="font-size:15px;line-height:1.5;margin-top:6px">"If I spend more than I earn, remind me in 3 days which subscriptions to stop." Next check 5 Dec.</div></div>
+<div style="background:#303030;border-radius:8px;padding:14px 16px;display:flex;flex-direction:column;gap:8px;font-size:14px"><div class="row"><span style="color:#969696">Agent may pay until 31 Dec</span><span>0.085 of 0.30</span></div><div style="height:4px;background:#181818;border-radius:9999px"><div class="bar" style="width:28%;height:100%;background:#da291c;border-radius:9999px"></div></div></div>
+<sc-if value="{{ notRevoked }}" hint-placeholder-val="{{ true }}"><button class="b bp" onClick="{{ openRevoke }}">Revoke agent access</button></sc-if>
+<sc-if value="{{ revoked }}" hint-placeholder-val="{{ false }}"><div class="pop" style="border-radius:8px;padding:14px 16px;box-shadow:inset 0 0 0 1px #666;font-size:14px;color:#c8c8c8">Access revoked on Aevum. The agent can still advise, but can no longer pay.</div></sc-if>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ showTabs }}" hint-placeholder-val="{{ false }}">
+<nav style="position:absolute;left:0;right:0;bottom:0;height:80px;background:#0d0d0d;border-top:1px solid #303030;display:flex;padding:0 8px 14px;box-sizing:border-box">
+<span class="navi" style="left:{{ naviLeft }};width:{{ naviW }}"></span>
+<sc-for list="{{ tabs }}" as="t" hint-placeholder-count="4">
+<button class="tab" style="color:{{ t.color }};position:relative" onClick="{{ t.go }}" aria-label="{{ t.label }}">
+<sc-if value="{{ t.active }}" hint-placeholder-val="{{ false }}"><span class="act" style="display:flex"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#da291c" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ t.d }}"/></svg></span></sc-if>
+<sc-if value="{{ t.idle }}" hint-placeholder-val="{{ true }}"><span style="display:flex"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#969696" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ t.d }}"/></svg></span></sc-if>
+{{ t.label }}</button>
+</sc-for>
+</nav>
+</sc-if>
+
+<sc-if value="{{ hasSheet }}" hint-placeholder-val="{{ false }}">
+<div class="bd" style="position:absolute;inset:0;background:rgba(0,0,0,.6)" onClick="{{ closeSheet }}"></div>
+<div class="sheet" style="position:absolute;left:0;right:0;bottom:0;background:#202020;border-radius:12px 12px 0 0;padding:12px 22px 32px;display:flex;flex-direction:column;gap:14px">
+<div style="width:40px;height:4px;border-radius:9999px;background:#666;align-self:center"></div>
+<sc-if value="{{ payConfirm }}" hint-placeholder-val="{{ true }}">
+<div class="ey">Pay merchant</div>
+<div class="row"><div><div style="font-size:20px;font-weight:600">Harvest Market</div><div style="font-size:13px;color:#969696">Groceries · 3 items · receipt included</div></div><div style="font-weight:300;font-size:32px">0.040</div></div>
+<div style="font-size:13px;color:#969696;line-height:1.45">You sign once. The relayer pays the gas, the merchant signs your receipt.</div>
+<button class="b bp" onClick="{{ confirmPay }}">Confirm and sign</button>
+</sc-if>
+<sc-if value="{{ paySigning }}" hint-placeholder-val="{{ false }}">
+<div class="ey">Processing</div>
+<div style="display:flex;flex-direction:column;gap:12px;font-size:15px">
+<sc-for list="{{ steps }}" as="st" hint-placeholder-count="3">
+<div class="row" style="justify-content:flex-start"><sc-if value="{{ st.done }}" hint-placeholder-val="{{ false }}"><span class="pop" style="width:20px;height:20px;border-radius:9999px;background:#03904a;display:flex;align-items:center;justify-content:center;font-size:12px">✓</span></sc-if><sc-if value="{{ st.busy }}" hint-placeholder-val="{{ true }}"><span class="spin" style="width:16px;height:16px;margin:2px;border-radius:9999px;border:2px solid #666;border-top-color:#da291c"></span></sc-if><sc-if value="{{ st.wait }}" hint-placeholder-val="{{ false }}"><span style="width:16px;height:16px;margin:2px;border-radius:9999px;border:2px solid #303030"></span></sc-if><span style="color:{{ st.color }}">{{ st.label }}</span></div>
+</sc-for>
+</div>
+</sc-if>
+<sc-if value="{{ payDone }}" hint-placeholder-val="{{ false }}">
+<div style="display:flex;flex-direction:column;align-items:center;gap:10px;padding:8px 0">
+<span class="pop" style="width:56px;height:56px;border-radius:9999px;background:#03904a;display:flex;align-items:center;justify-content:center;font-size:26px">✓</span>
+<div style="font-size:20px;font-weight:600">Paid, receipt verified</div>
+<div style="font-size:13px;color:#969696">0.040 tUSD8 to Harvest Market</div>
+</div>
+<button class="b bw" onClick="{{ viewReceipt }}">View receipt</button>
+</sc-if>
+<sc-if value="{{ sheetRevoke }}" hint-placeholder-val="{{ false }}">
+<div class="ey" style="color:#ff6b5e">Revoke agent</div>
+<div style="font-size:18px;line-height:1.35">The agent will stop paying anything for you, right away, on-chain. It costs you no gas.</div>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button class="b bg" onClick="{{ closeSheet }}">Cancel</button><button class="b bp" onClick="{{ confirmRevoke }}">Revoke</button></div>
+</sc-if>
+</div>
+</sc-if>
+
+<sc-if value="{{ hasToast }}" hint-placeholder-val="{{ false }}">
+<div class="toast" style="position:absolute;top:16px;left:16px;right:16px;background:#fff;color:#181818;border-radius:8px;padding:12px 14px;font-size:14px;font-weight:600;z-index:5">{{ toast }}</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { screen: 'welcome', codeFilled: false, seedShown: false, picks: {}, pw: '', ack: false, wallet: null, wstep: 0, sheet: null, pay: 'confirm', step: 0, paid: false, stopped: false, dismissed: false, revoked: false, copied: false, faucet: 'idle', cardIdx: 0, billOpen: 'cloudbox', stoppedBills: {}, autopay: { lumen: true, cloudbox: true, news: false, tunes: true, power: true }, toast: '', toastKey: 0, upw: '' };
+    this.timers = [];
+    this.words = ['river','copper','candle','orbit','lantern','moss','harbor','velvet','cinder','quiet','tundra','ember'];
+    const seed = [7,3,11,5,13,2,17,9,19,4,23,6];
+    this.qr = [];
+    for (let r = 0; r < 21; r++) for (let c = 0; c < 21; c++) {
+      const inF = (r0, c0) => r >= r0 && r < r0 + 7 && c >= c0 && c < c0 + 7;
+      const fin = (r0, c0) => { const y = r - r0, x = c - c0; return y === 0 || y === 6 || x === 0 || x === 6 || (y >= 2 && y <= 4 && x >= 2 && x <= 4); };
+      let on;
+      if (inF(0, 0)) on = fin(0, 0); else if (inF(0, 14)) on = fin(0, 14); else if (inF(14, 0)) on = fin(14, 0);
+      else if ((r === 7 && c < 8) || (c === 7 && r < 8) || (r === 7 && c > 12) || (c === 13 && r < 8) || (c === 7 && r > 12) || (r === 13 && c < 8)) on = false;
+      else on = ((r * seed[c % 12] + c * seed[r % 12] + r * c) % 5) < 2;
+      this.qr.push(on ? '#181818' : '#ffffff');
+    }
+  }
+  componentWillUnmount() { this.timers.forEach(clearTimeout); }
+  later(fn, ms) { this.timers.push(setTimeout(fn, ms)); }
+  showToast(text) {
+    const key = this.state.toastKey + 1;
+    this.setState({ toast: text, toastKey: key });
+    this.later(() => { if (this.state.toastKey === key) this.setState({ toast: '' }); }, 2600);
+  }
+  go(screen) { this.setState({ screen, sheet: null }); }
+  renderVals() {
+    const s = this.state;
+    const flow = ['email', 'code', 'seed', 'confirm', 'password'];
+    const fi = flow.indexOf(s.screen);
+    const dots = flow.map((_, i) => ({ w: i === fi ? '22px' : '8px', bg: i <= fi ? '#da291c' : '#303030' }));
+    const words = this.words.map((t, i) => ({ t, n: String(i + 1).padStart(2, '0') }));
+    const quizDef = [{ n: 3, opts: ['moss', 'candle', 'quiet'] }, { n: 7, opts: ['harbor', 'river', 'ember'] }, { n: 11, opts: ['velvet', 'orbit', 'tundra'] }];
+    let allRight = true, anyWrong = false;
+    const quiz = quizDef.map((q) => {
+      const answer = this.words[q.n - 1];
+      const picked = s.picks[q.n];
+      if (picked !== answer) allRight = false;
+      if (picked && picked !== answer) anyWrong = true;
+      return { n: q.n, opts: q.opts.map((t) => {
+        const sel = picked === t, right = t === answer;
+        return { t, bg: sel ? (right ? '#03904a' : '#da291c') : '#303030', fg: '#fff', pick: () => this.setState({ picks: { ...s.picks, [q.n]: t } }) };
+      }) };
+    });
+    const len = s.pw.length;
+    const level = len >= 16 ? 4 : len >= 12 ? 3 : len >= 8 ? 2 : len > 0 ? 1 : 0;
+    const strength = [0, 1, 2, 3].map((i) => ({ bg: i < level ? (level >= 3 ? '#03904a' : '#da291c') : '#303030' }));
+    const pwOk = len >= 12 && s.ack;
+    const wsLabels = ['Waiting for your wallet', 'Adding Aevum testnet (44005)', 'Reading your address'];
+    const wsteps = wsLabels.map((label, i) => ({ label, done: s.wstep > i, busy: s.wstep === i, wait: s.wstep < i, color: s.wstep >= i ? '#fff' : '#666' }));
+    const pickWallet = (name) => () => {
+      if (s.wallet) return;
+      this.setState({ wallet: name, wstep: 0 });
+      this.later(() => this.setState({ wstep: 1 }), 900);
+      this.later(() => this.setState({ wstep: 2 }), 1800);
+      this.later(() => this.setState({ wstep: 3 }), 2500);
+      this.later(() => this.setState({ screen: 'ready', wallet: null }), 2900);
+    };
+    const toReceipt = () => this.go('receipt');
+    const recent = [];
+    if (s.faucet === 'done') recent.push({ name: 'Demo faucet', sub: 'Test money · just now', amount: '+0.10', color: '#5fd28f', verified: false, unverified: true, open: () => this.showToast('Faucet transfers carry no merchant receipt') });
+    if (s.paid) recent.push({ name: 'Harvest Market', sub: 'Groceries · just now', amount: '−0.04', color: '#fff', verified: true, unverified: false, open: toReceipt });
+    recent.push(
+      { name: 'Lumen AI', sub: 'Subscription · paid by agent', amount: '−0.05', color: '#fff', verified: true, unverified: false, open: toReceipt },
+      { name: '0x8f3a…21c9', sub: 'Transfer outside PhilaePay', amount: '−0.05', color: '#fff', verified: false, unverified: true, open: () => this.showToast('No receipt: this transfer did not go through PhilaePay') },
+      { name: 'Orbit Studio', sub: 'Salary · 1 Nov · incoming', amount: '+0.30', color: '#5fd28f', verified: false, unverified: false, open: toReceipt }
+    );
+    const subs = [
+      { name: 'Lumen AI', note: 'Used yesterday · renews 18 Dec', price: '0.05', color: '#969696' },
+      { name: 'CloudBox', note: s.stopped ? 'Stopped by you · no more charges' : 'Not opened since 9 Nov · renews in 2 days', price: s.stopped ? '—' : '0.02', color: s.stopped ? '#5fd28f' : '#ff6b5e' },
+      { name: 'News+', note: 'Price rose 0.010 → 0.015', price: '0.015', color: '#ff6b5e' },
+      { name: 'Tunes', note: 'Used 3 days ago · renews 21 Dec', price: '0.055', color: '#969696' }
+    ];
+    const labels = ['Signing on this device', 'Relayer submits to Aevum', 'Checking the merchant receipt'];
+    const steps = labels.map((label, i) => ({ label, done: s.step > i, busy: s.step === i, wait: s.step < i, color: s.step >= i ? '#fff' : '#666' }));
+    const bal = 0.42 - (s.paid ? 0.04 : 0) + (s.faucet === 'done' ? 0.10 : 0);
+    const out = 0.36 + (s.paid ? 0.04 : 0), inc = 0.30 + (s.faucet === 'done' ? 0.10 : 0);
+    const f2 = (n) => (n < 0 ? '−' : '') + Math.abs(n).toFixed(2);
+    const on = '#fff', off = '#666';
+    const tabIdx = ({ home: 0, receipt: 0, receive: 0, bills: 1, statement: 2, agent: 3 })[s.screen] || 0;
+    const tabDef = [
+      { label: 'Home', key: 'home', d: 'M3 11 12 4l9 7M5 10v10h5v-6h4v6h5V10' },
+      { label: 'Bills', key: 'bills', d: 'M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3' },
+      { label: 'Statement', key: 'statement', d: 'M6 2h12v20l-3-2-3 2-3-2-3 2zM9 7h6M9 11h6M9 15h4' },
+      { label: 'Agent', key: 'agent', d: 'M12 3v3M12 18v3M3 12h3M18 12h3M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z' }
+    ];
+    const tabs = tabDef.map((t, i) => ({ label: t.label, d: t.d, active: i === tabIdx, idle: i !== tabIdx, color: i === tabIdx ? '#fff' : '#969696', go: () => this.go(t.key) }));
+    const balChars = bal.toFixed(2).split('').map((c) => ({ digit: c !== '.', dot: c === '.', y: c === '.' ? 0 : Number(c) * 1.1 }));
+    const billDef = [
+      { id: 'lumen', name: 'Lumen AI', price: '0.050', meta: 'Subscription · monthly', next: 'Renews 18 Dec · in 16 days', cycle: '47%', hist: ['0.050', '0.050', '0.050'], days: 16 },
+      { id: 'cloudbox', name: 'CloudBox', price: '0.020', meta: 'Not opened since 9 Nov', next: 'Renews 4 Dec · in 2 days', cycle: '93%', hist: ['0.020', '0.020', '0.020'], days: 2 },
+      { id: 'news', name: 'News+', price: '0.015', meta: 'Price rose from 0.010', next: 'Renews 6 Dec · in 4 days', cycle: '87%', hist: ['0.010', '0.010', '0.015'], days: 4 },
+      { id: 'tunes', name: 'Tunes', price: '0.055', meta: 'Subscription · monthly', next: 'Renews 21 Dec · in 19 days', cycle: '37%', hist: ['0.055', '0.055', '0.055'], days: 19 },
+      { id: 'power', name: 'City Power', price: '0.060', meta: 'Utility bill · monthly', next: 'Due 10 Dec · in 8 days', cycle: '73%', hist: ['0.052', '0.058', '0.060'], days: 8 }
+    ];
+    let total = 0, soon = 0;
+    const bills = billDef.map((b) => {
+      const stopped = (b.id === 'cloudbox' && s.stopped) || !!s.stoppedBills[b.id];
+      const auto = !!s.autopay[b.id];
+      if (!stopped) { total += Number(b.price); if (b.days <= 7) soon += Number(b.price); }
+      const open = s.billOpen === b.id;
+      return {
+        name: b.name, price: stopped ? '—' : b.price, meta: b.meta, next: stopped ? 'Stopped by you · no more charges' : b.next, cycle: stopped ? '0%' : b.cycle,
+        edge: stopped ? '#303030' : (b.days <= 4 ? '#da291c' : '#666'),
+        status: stopped ? 'Stopped' : (auto ? 'Autopay' : 'Ask me first'), statusColor: stopped ? '#969696' : (auto ? '#5fd28f' : '#ff6b5e'),
+        open, history: ['Sep', 'Oct', 'Nov'].map((m, i) => ({ m, v: b.hist[i] })),
+        swBg: auto && !stopped ? '#03904a' : '#303030', swX: auto && !stopped ? 'translateX(18px)' : 'none',
+        canStop: !stopped,
+        toggle: () => this.setState({ billOpen: open ? null : b.id }),
+        flip: () => { if (stopped) return; this.setState({ autopay: { ...s.autopay, [b.id]: !auto } }); this.showToast(auto ? b.name + ': agent will ask you first' : b.name + ': agent pays automatically'); },
+        stop: () => { this.setState(b.id === 'cloudbox' ? { stopped: true } : { stoppedBills: { ...s.stoppedBills, [b.id]: true } }); this.showToast(b.name + ' stopped. No more charges.'); }
+      };
+    });
+    const billTotal = total.toFixed(3), billSoon = soon.toFixed(3);
+    const back = { email: 'welcome', code: 'email', seed: 'code', confirm: 'seed', password: 'confirm', wallet: 'welcome' };
+    return {
+      words, dots, quiz, strength, wsteps, recent, subs, steps, qr: this.qr,
+      code: '482915'.split('').map((d, i) => ({ d: s.codeFilled ? d : '', ring: s.codeFilled ? 'inset 0 0 0 1px #666' : (i === 0 ? 'inset 0 0 0 2px #da291c' : 'none') })),
+      wallets: [{ name: 'MetaMask', i: 'M', pick: pickWallet('MetaMask') }, { name: 'Rabby', i: 'R', pick: pickWallet('Rabby') }, { name: 'OKX Wallet', i: 'O', pick: pickWallet('OKX') }],
+      isWelcome: s.screen === 'welcome', isUnlock: s.screen === 'unlock', upw: s.upw, setUpw: (e) => this.setState({ upw: e.target.value }), unlockOpacity: s.upw.length >= 12 ? 1 : 0.4, unlockMsg: 'Locks again after 15 minutes idle or when you close the tab.', lockApp: () => this.setState({ screen: 'unlock', upw: '', sheet: null }), doUnlock: () => { if (s.upw.length >= 12) { this.setState({ screen: 'home', upw: '' }); this.showToast('Unlocked'); } }, restoreHint: () => this.showToast('Restore: enter your 12 words, then set a new password'), isEmail: s.screen === 'email', isCode: s.screen === 'code', isSeed: s.screen === 'seed', isConfirm: s.screen === 'confirm', isPassword: s.screen === 'password', isWallet: s.screen === 'wallet', isReady: s.screen === 'ready',
+      inEmailFlow: fi >= 0, connecting: !!s.wallet,
+      isHome: s.screen === 'home', isReceive: s.screen === 'receive', isStatement: s.screen === 'statement', isReceipt: s.screen === 'receipt', isAgent: s.screen === 'agent',
+      showTabs: ['home', 'statement', 'receipt', 'agent', 'receive', 'bills'].indexOf(s.screen) >= 0, isBills: s.screen === 'bills', goBills: () => this.go('bills'),
+      cardDots: [0, 1, 2].map((i) => ({ w: i === s.cardIdx ? '18px' : '6px', bg: i === s.cardIdx ? '#fff' : '#666' })), onCardScroll: (e) => { const i = Math.round(e.target.scrollLeft / 312); if (i !== s.cardIdx) this.setState({ cardIdx: i }); }, agentCardFilter: s.revoked ? 'grayscale(1) brightness(.6)' : 'none', agentCardStatus: s.revoked ? 'PAUSED' : 'ACTIVE',
+      tabs, naviLeft: 'calc(8px + ' + tabIdx + ' * (100% - 16px) / 4 + 10px)', naviW: 'calc((100% - 16px) / 4 - 20px)', balChars, bills, billTotal, billSoon,
+      codeOpacity: s.codeFilled ? 1 : 0.4, seedHidden: !s.seedShown, seedBlur: s.seedShown ? 'none' : 'blur(6px)', seedOpacity: s.seedShown ? 1 : 0.4,
+      quizOpacity: allRight ? 1 : 0.4, quizMsg: allRight ? 'All three are right.' : (anyWrong ? 'One word is wrong. Check your paper.' : 'Choose one word for each number.'), quizMsgColor: allRight ? '#5fd28f' : (anyWrong ? '#ff6b5e' : '#969696'),
+      pw: s.pw, ack: s.ack, pwOpacity: pwOk ? 1 : 0.4, pwHint: len >= 12 ? 'Strong enough.' : (12 - len) + ' more characters',
+      balance: bal.toFixed(2), spent: out.toFixed(2), earned: inc.toFixed(2), net: f2(inc - out),
+      showAgentCard: !s.stopped && !s.dismissed,
+      hasSheet: !!s.sheet, payConfirm: s.sheet === 'pay' && s.pay === 'confirm', paySigning: s.sheet === 'pay' && s.pay === 'signing', payDone: s.sheet === 'pay' && s.pay === 'done', sheetRevoke: s.sheet === 'revoke',
+      revoked: s.revoked, notRevoked: !s.revoked, agentStatus: s.revoked ? 'Advise only' : 'Watching', agentStatusColor: s.revoked ? '#969696' : '#ff6b5e',
+      copyLabel: s.copied ? 'Copied ✓' : 'Copy',
+      faucetBusy: s.faucet === 'busy', faucetOpacity: s.faucet === 'done' ? 0.4 : 1, faucetLabel: s.faucet === 'busy' ? 'Sending…' : (s.faucet === 'done' ? 'Received 0.10' : 'Get 0.10 test tUSD8'),
+      hasToast: !!s.toast, toast: s.toast,
+      back: () => this.go(back[s.screen] || 'welcome'),
+      goEmail: () => this.go('email'), goWallet: () => this.go('wallet'), goCode: () => this.go('code'),
+      fillCode: () => this.setState({ codeFilled: true }),
+      goSeed: () => { if (s.codeFilled) this.go('seed'); },
+      revealSeed: () => this.setState({ seedShown: true }),
+      goConfirm: () => { if (s.seedShown) this.go('confirm'); },
+      goPassword: () => { if (allRight) this.go('password'); },
+      setPw: (e) => this.setState({ pw: e.target.value }),
+      toggleAck: () => this.setState({ ack: !s.ack }),
+      goReady: () => { if (pwOk) this.go('ready'); },
+      goHome: () => this.go('home'), goStatement: () => this.go('statement'), goAgent: () => this.go('agent'), goReceive: () => this.go('receive'),
+      copyAddr: () => { this.setState({ copied: true }); this.showToast('Address copied'); this.later(() => this.setState({ copied: false }), 2000); },
+      claimFaucet: () => {
+        if (s.faucet !== 'idle') return;
+        this.setState({ faucet: 'busy' });
+        this.later(() => { this.setState({ faucet: 'done' }); this.showToast('+0.10 tUSD8 received'); }, 1600);
+      },
+      openPay: () => this.setState({ sheet: 'pay', pay: 'confirm', step: 0 }),
+      closeSheet: () => { if (s.pay !== 'signing') this.setState({ sheet: null }); },
+      confirmPay: () => {
+        this.setState({ pay: 'signing', step: 0 });
+        this.later(() => this.setState({ step: 1 }), 800);
+        this.later(() => this.setState({ step: 2 }), 1700);
+        this.later(() => this.setState({ step: 3 }), 2600);
+        this.later(() => this.setState({ pay: 'done', paid: true }), 3000);
+      },
+      viewReceipt: () => this.go('receipt'),
+      stopCloudbox: () => { this.setState({ stopped: true }); this.showToast('CloudBox stopped. You save 0.02 a month.'); },
+      keepCloudbox: () => { this.setState({ dismissed: true }); this.showToast('Kept. I will ask again next month.'); },
+      openRevoke: () => this.setState({ sheet: 'revoke' }),
+      confirmRevoke: () => { this.setState({ sheet: null, revoked: true }); this.showToast('Agent access revoked on Aevum.'); }
+    };
+  }
+}
+</script>
+</body>
+</html>

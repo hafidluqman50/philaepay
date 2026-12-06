@@ -1,0 +1,72 @@
+@import "tailwindcss";
+@import "./tokens.css";
+@import "./motion.css";
+@import "./fonts.css";
+@import "./docs2.css";
+
+@theme inline {
+    --*: initial;
+    --spacing: 1px;
+    --color-page: var(--pp-page);
+    --color-canvas: var(--pp-canvas);
+    --color-agent: var(--pp-canvas-agent);
+    --color-surface: var(--pp-surface);
+    --color-sheet: var(--pp-sheet);
+    --color-hairline: var(--pp-hairline);
+    --color-outline: var(--pp-outline);
+    --color-ink: var(--pp-text);
+    --color-soft: var(--pp-text-soft);
+    --color-muted: var(--pp-muted);
+    --color-red: var(--pp-red);
+    --color-red-hover: var(--pp-red-hover);
+    --color-red-text: var(--pp-red-text);
+    --color-green: var(--pp-green);
+    --color-green-text: var(--pp-green-text);
+    --color-green-tag: var(--pp-green-tag-bg);
+    --color-paper: var(--pp-paper);
+    --color-paper-ink: var(--pp-paper-ink);
+    --color-chip: var(--pp-chip);
+    --color-white: #fff;
+    --color-black: #000;
+    --radius-mini: var(--pp-r-mini);
+    --radius-button: var(--pp-r-button);
+    --radius-input: var(--pp-r-input);
+    --radius-tag: var(--pp-r-tag);
+    --radius-chipcard: var(--pp-r-chipcard);
+    --radius-card: var(--pp-r-card);
+    --radius-bigcard: var(--pp-r-bigcard);
+    --radius-pill: var(--pp-r-pill);
+    --font-sans: var(--pp-font);
+    --font-mono: var(--pp-mono);
+}
+
+html,
+body {
+    min-height: 100%;
+}
+
+body {
+    margin: 0;
+    background: var(--pp-page);
+    color: var(--pp-text);
+    font-family: var(--pp-font);
+    letter-spacing: .16px;
+    -webkit-font-smoothing: antialiased;
+}
+
+
+.tab {
+    transition: color .2s;
+}
+
+@layer base {
+    button,
+    input {
+        font: inherit;
+    }
+}
+
+::selection {
+    background: var(--pp-red);
+    color: #fff;
+}

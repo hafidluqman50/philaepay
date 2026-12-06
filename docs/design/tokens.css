@@ -1,0 +1,70 @@
+/* PhilaePay design tokens. Copied from docs/design/prototype/Prototype.dc.html.
+   Colors: Ferrari DESIGN.md (getdesign.md). Type: IBM Plex (IBM DESIGN.md).
+   Do NOT add colors, fonts, radii or shadows that are not in this file. */
+
+:root {
+  /* Surfaces */
+  --pp-page: #0d0d0d;          /* outside the phone, nav bar background */
+  --pp-canvas: #181818;        /* app background (Ferrari canvas) */
+  --pp-canvas-agent: #000000;  /* Agent screen background */
+  --pp-surface: #303030;       /* cards, inputs, chips, hairlines (Ferrari surface-card) */
+  --pp-sheet: #202020;         /* bottom sheet, list hover */
+  --pp-hairline: #303030;      /* 1px dividers */
+  --pp-outline: #666666;       /* ghost button ring, input underline, "No receipt" ring */
+
+  /* Text */
+  --pp-text: #ffffff;
+  --pp-text-soft: #c8c8c8;     /* long body copy on cards */
+  --pp-muted: #969696;         /* secondary text, eyebrows (Ferrari body) */
+
+  /* Brand + semantic. Red is for ACTIONS and agent alerts only. Green is for VERIFIED only. */
+  --pp-red: #da291c;           /* Rosso Corsa: primary buttons, active tab icon, progress */
+  --pp-red-hover: #b01e0a;
+  --pp-red-text: #ff6b5e;      /* red text on dark (alerts, "Not opened since…") */
+  --pp-green: #03904a;         /* success fill: verified check, autopay switch on */
+  --pp-green-text: #5fd28f;    /* incoming amounts, "Verified" tag text */
+  --pp-green-tag-bg: rgba(3, 144, 74, .2);
+  --pp-scrim: rgba(0, 0, 0, .6);
+  --pp-paper: #f4f1ea;         /* the printed receipt on Welcome only */
+  --pp-paper-ink: #181818;
+  --pp-chip: #3a3a3a;          /* EMV chip on main card */
+
+  /* Type: ONE family. Plex Sans 300/400/600 + Plex Mono 400 for addresses/hashes/digits in seed. */
+  --pp-font: 'IBM Plex Sans', sans-serif;
+  --pp-mono: 'IBM Plex Mono', monospace;
+
+  /* Type scale (size/line-height weight letter-spacing) */
+  --pp-balance: 300 60px/1.1 var(--pp-font);   /* letter-spacing -.4px */
+  --pp-h1: 300 30px/36px var(--pp-font);       /* letter-spacing -.3px */
+  --pp-title-card: 300 20px/1.25 var(--pp-font);
+  --pp-body: 400 15px/1.5 var(--pp-font);
+  --pp-small: 400 13px/1.5 var(--pp-font);
+  --pp-button: 600 14px var(--pp-font);        /* letter-spacing .4px */
+  --pp-eyebrow: 600 12px var(--pp-font);       /* letter-spacing .6px, UPPERCASE, color muted */
+  --pp-tag: 600 11px var(--pp-font);           /* letter-spacing .4px */
+  --pp-tab: 600 11px var(--pp-font);           /* letter-spacing .4px */
+  --pp-mono-s: 400 12px var(--pp-mono);
+
+  /* Radii: Ferrari scale is 0/2/4/6/8/12. Pills only for dots, switches, nav indicator. */
+  --pp-r-button: 4px;
+  --pp-r-input: 4px;
+  --pp-r-tag: 4px;
+  --pp-r-mini: 2px;            /* tiny glyph boxes */
+  --pp-r-chipcard: 6px;        /* EMV chip on debit card, receipt slot */
+  --pp-r-card: 8px;            /* every info card, bill card, agent alert, list card */
+  --pp-r-bigcard: 12px;        /* the 3 debit-style cards (300x186) and sheet top corners only */
+  --pp-r-pill: 9999px;
+
+  /* Sizes */
+  --pp-screen-w: 390px;
+  --pp-screen-h: 844px;
+  --pp-gutter: 22px;           /* left/right padding of every screen */
+  --pp-button-h: 48px;
+  --pp-input-h: 48px;
+  --pp-chip-h: 44px;
+  --pp-nav-h: 80px;
+  --pp-nav-indicator-h: 44px;
+
+  /* Motion */
+  --pp-ease: cubic-bezier(.65, 0, .35, 1);     /* the one easing curve; pop uses (.2,.8,.2,1) */
+}

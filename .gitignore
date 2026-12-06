@@ -1,0 +1,16 @@
+.env
+.env.*
+!.env.example
+.DS_Store
+node_modules/
+.next/
+out/
+cache/
+broadcast/
+contracts/lib/
+smart-contract/lib/
+*.log
+
+backend/*.db
+backend/backend
+frontend/tsconfig.tsbuildinfo

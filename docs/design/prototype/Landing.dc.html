@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PhilaePay landing page</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;600&family=IBM+Plex+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#181818}
+a{color:#ff6b5e}a:hover{color:#fff}
+@keyframes print{from{clip-path:inset(0 0 100% 0);transform:translateY(-8px)}to{clip-path:inset(0 0 0 0);transform:none}}
+@keyframes feed{from{opacity:0;filter:blur(3px);transform:translateY(-6px)}to{opacity:1;filter:none;transform:none}}
+@keyframes slip{0%{transform:translateY(-100%)}100%{transform:translateY(0)}}
+@keyframes pop{0%{opacity:0;transform:scale(.5)}60%{transform:scale(1.1)}100%{opacity:1;transform:none}}
+@keyframes grow{from{width:0}}
+.lp{font-family:'IBM Plex Sans',sans-serif;color:#fff;background:#181818;letter-spacing:.16px;min-height:100%}
+.wrap{max-width:1200px;margin:0 auto;padding:0 64px;box-sizing:border-box}
+.top{position:sticky;top:0;z-index:5;background:rgba(24,24,24,.92);backdrop-filter:blur(8px);border-bottom:1px solid #303030}
+.top .wrap{height:64px;display:flex;align-items:center;justify-content:space-between;gap:24px}
+.wm{font:600 20px 'IBM Plex Sans',sans-serif;color:#fff;text-decoration:none;letter-spacing:0}.wm b{color:#da291c;font-weight:600}
+.nav{display:flex;gap:28px;align-items:center}
+.nav a{color:#c8c8c8;text-decoration:none;font-size:14px}.nav a:hover{color:#fff}
+.ey{font-size:12px;font-weight:600;letter-spacing:.6px;text-transform:uppercase;color:#969696}
+.red{color:#da291c}
+.h-hero{margin:0;font:300 64px/68px 'IBM Plex Sans',sans-serif;letter-spacing:-.6px}
+.h2{margin:0;font:300 40px/46px 'IBM Plex Sans',sans-serif;letter-spacing:-.4px}
+.h3{margin:0;font:600 18px/26px 'IBM Plex Sans',sans-serif}
+.lead{margin:0;font:400 19px/30px 'IBM Plex Sans',sans-serif;color:#c8c8c8}
+.body{margin:0;font:400 15px/24px 'IBM Plex Sans',sans-serif;color:#c8c8c8}
+.small{font:400 13px/20px 'IBM Plex Sans',sans-serif;color:#969696}
+.mono{font:400 12px 'IBM Plex Mono',monospace;letter-spacing:0}
+.b{font:600 14px 'IBM Plex Sans',sans-serif;letter-spacing:.4px;border:0;border-radius:4px;min-height:48px;padding:0 20px;cursor:pointer;transition:transform .12s,background .2s,opacity .2s;display:inline-flex;align-items:center;justify-content:center;gap:8px;text-decoration:none;box-sizing:border-box}
+.b:active{transform:scale(.97)}
+.bp{background:#da291c;color:#fff}.bp:hover{background:#b01e0a;color:#fff}
+.bg{background:transparent;color:#fff;box-shadow:inset 0 0 0 1px #666}.bg:hover{background:#303030;color:#fff}
+.bw{background:#fff;color:#181818}.bw:hover{color:#181818}
+.sec{padding:112px 0;border-top:1px solid #303030}
+.cd{background:#303030;border-radius:8px;padding:24px}
+.ok{font-size:11px;font-weight:600;letter-spacing:.4px;border-radius:4px;background:rgba(3,144,74,.2);color:#5fd28f;padding:3px 8px}
+.no{font-size:11px;font-weight:600;letter-spacing:.4px;border-radius:4px;color:#969696;padding:3px 8px;box-shadow:inset 0 0 0 1px #666}
+.sr{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid #444;font-size:15px}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) 390px;gap:72px;align-items:center;padding:88px 0 112px}
+.phone-wrap{display:flex;justify-content:center}
+.phone{width:390px;height:844px;border-radius:44px;overflow:hidden;box-shadow:0 0 0 8px #000,0 0 0 9px #303030;background:#181818}
+.g3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:56px;align-items:start}
+.step{display:flex;flex-direction:column;gap:14px;padding-top:20px;border-top:2px solid #303030}
+.step .n{font:400 12px 'IBM Plex Mono',monospace;color:#da291c}
+.label{display:flex;flex-direction:column;gap:6px;font-size:12px;letter-spacing:.32px;color:#969696}
+.in{height:48px;border:0;border-radius:4px;background:#303030;padding:0 14px;font:400 16px 'IBM Plex Sans',sans-serif;color:#fff;box-shadow:inset 0 -1px 0 #666;width:100%;box-sizing:border-box;transition:box-shadow .15s}
+.in:focus{outline:0;box-shadow:inset 0 0 0 2px #da291c}
+.ta{height:auto;min-height:96px;padding:12px 14px;resize:vertical;line-height:1.5}
+.bad{box-shadow:inset 0 0 0 2px #da291c}
+.err{font-size:13px;color:#ff6b5e;letter-spacing:0}
+.chip{font:400 15px 'IBM Plex Sans',sans-serif;border:0;border-radius:4px;min-height:44px;padding:0 16px;cursor:pointer;transition:background .2s,color .2s,transform .12s}
+.chip:active{transform:scale(.96)}
+.qa{border-bottom:1px solid #303030}
+.qa button{width:100%;background:none;border:0;color:#fff;font:400 18px/26px 'IBM Plex Sans',sans-serif;text-align:left;padding:22px 0;display:flex;justify-content:space-between;gap:16px;cursor:pointer}
+.qa .qq{font:400 18px/26px 'IBM Plex Sans',sans-serif;color:#fff}.qa .qs{font:400 18px/26px 'IBM Plex Mono',monospace;color:#969696;flex-shrink:0}
+.qa p{margin:0 0 22px;max-width:720px}
+.foot{border-top:1px solid #303030;padding:40px 0 56px}
+.stg>*{animation:feed .35s steps(6,end) both}
+.stg>*:nth-child(1){animation-delay:.1s}.stg>*:nth-child(2){animation-delay:.18s}.stg>*:nth-child(3){animation-delay:.26s}.stg>*:nth-child(4){animation-delay:.34s}.stg>*:nth-child(5){animation-delay:.42s}
+.scr{animation:print .5s cubic-bezier(.65,0,.35,1) both}
+.pop{animation:pop .45s cubic-bezier(.2,.8,.2,1) both}
+.bar{animation:grow .8s cubic-bezier(.2,.8,.2,1) both}
+@media (max-width:980px){
+.hero{grid-template-columns:minmax(0,1fr);padding:56px 0 72px;gap:48px}
+.phone-wrap{display:none}
+.g2{grid-template-columns:minmax(0,1fr);gap:40px}
+.g3{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:640px){
+.wrap{padding:0 16px}
+.nav a.hide{display:none}
+.nav{gap:16px}
+.h-hero{font-size:40px;line-height:44px;letter-spacing:-.4px}
+.h2{font-size:30px;line-height:36px}
+.lead{font-size:17px;line-height:27px}
+.sec{padding:72px 0}
+.cd{padding:18px}
+.frow{grid-template-columns:minmax(0,1fr)!important}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</helmet>
+<div class="lp">
+
+<header class="top">
+<div class="wrap">
+<a href="#top" class="wm">Philae<b>Pay</b></a>
+<nav class="nav">
+<a href="#how" class="hide">How it works</a>
+<a href="#agent" class="hide">Agent</a>
+<a href="#merchants">Merchants</a>
+<a href="Prototype.dc.html" class="b bp" style="min-height:40px;padding:0 16px;color:#fff">Open the app</a>
+</nav>
+</div>
+</header>
+
+<!-- Hero -->
+<div class="wrap" id="top">
+<section class="hero">
+<div class="stg" style="display:flex;flex-direction:column;gap:24px">
+<div class="ey"><span class="red">Aevum testnet</span> · tUSD8 · Post-quantum receipts</div>
+<h1 class="h-hero">Stablecoin payments you and your AI agent can actually read.</h1>
+<p class="lead">Every payment comes with a receipt signed by the merchant. Every month you get a statement. An agent pays your bills within the limits you set, and asks you before it stops anything.</p>
+<div style="display:flex;gap:12px;flex-wrap:wrap"><a href="Prototype.dc.html" class="b bp">Open the app</a><a href="#merchants" class="b bg">Apply as a merchant</a></div>
+<div class="small">Non-custodial. Your key is created in your browser and never leaves it.</div>
+</div>
+<div class="phone-wrap">
+<div class="phone"><dc-import name="Prototype" hint-size="390px,844px"></dc-import></div>
+</div>
+</section>
+</div>
+
+<!-- Contrast -->
+<section class="sec" style="padding-top:96px">
+<div class="wrap" style="display:flex;flex-direction:column;gap:48px">
+<div style="display:flex;flex-direction:column;gap:14px;max-width:760px">
+<div class="ey red">The problem</div>
+<h2 class="h2">A wallet tells you a hash moved. It never tells you what you bought.</h2>
+</div>
+<div class="g2">
+<div class="cd" style="background:#202020;box-shadow:inset 0 0 0 1px #303030">
+<div class="ey">What a wallet shows</div>
+<div style="margin-top:12px">
+<div class="sr"><span class="mono" style="font-size:13px;color:#c8c8c8">0x3f9a…c21e</span><span>−40.00 USDC</span></div>
+<div class="sr"><span class="mono" style="font-size:13px;color:#c8c8c8">0x77d0…19ab</span><span>−20.00 USDC</span></div>
+<div class="sr" style="border-bottom:0"><span class="mono" style="font-size:13px;color:#c8c8c8">0x8f3a…21c9</span><span>−50.00 USDC</span></div>
+</div>
+<p class="small" style="margin:14px 0 0">No item, no merchant name, no category. No way to prove it at tax time, and nothing an agent can reason about.</p>
+</div>
+<div class="cd" style="box-shadow:inset 3px 0 0 #03904a">
+<div class="ey">What PhilaePay shows</div>
+<div style="margin-top:12px">
+<div class="sr"><div><div style="font-weight:600">Harvest Market</div><div class="small">Groceries · 3 items</div></div><div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px"><span>−0.040</span><span class="ok">Verified</span></div></div>
+<div class="sr"><div><div style="font-weight:600">CloudBox</div><div class="small">Subscription · paid by agent</div></div><div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px"><span>−0.020</span><span class="ok">Verified</span></div></div>
+<div class="sr" style="border-bottom:0"><div><div class="mono" style="font-size:13px">0x8f3a…21c9</div><div class="small">Transfer outside PhilaePay</div></div><div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px"><span>−0.050</span><span class="no">No receipt</span></div></div>
+</div>
+<p class="small" style="margin:14px 0 0">Receipts are signed with ML-DSA-65 and bound to the transfer on Aevum. You can still pay anyone; unsigned transfers are simply marked.</p>
+</div>
+</div>
+</div>
+</section>
+
+<!-- How it works -->
+<section class="sec" id="how">
+<div class="wrap" style="display:flex;flex-direction:column;gap:56px">
+<div style="display:flex;flex-direction:column;gap:14px;max-width:760px">
+<div class="ey red">How it works</div>
+<h2 class="h2">Pay, get a signed receipt, read it like a bank statement.</h2>
+</div>
+<div class="g3">
+<div class="step"><span class="n">01</span><h3 class="h3">You pay in tUSD8</h3><p class="body">Sign once on your phone. A relayer submits the transfer to Aevum, so you never need gas.</p></div>
+<div class="step"><span class="n">02</span><h3 class="h3">The merchant signs a receipt</h3><p class="body">Items, amount and category are hashed into a digest the contract records with the transfer. The merchant signs that digest with a post-quantum key.</p></div>
+<div class="step"><span class="n">03</span><h3 class="h3">You and your agent read it</h3><p class="body">Receipts become your monthly statement, your bill list, and the evidence your agent uses before it suggests anything.</p></div>
+</div>
+</div>
+</section>
+
+<!-- Agent -->
+<section class="sec" id="agent">
+<div class="wrap g2" style="align-items:center">
+<div style="display:flex;flex-direction:column;gap:20px">
+<div class="ey red">The agent</div>
+<h2 class="h2">It pays your bills. It asks before it stops one.</h2>
+<p class="body" style="font-size:17px;line-height:27px">The agent watches your receipts and usage. When something looks wrong, it asks a question instead of acting. When you say yes, it pays with a session key that can only spend inside your limits.</p>
+<div class="cd" style="display:flex;flex-direction:column;gap:10px">
+<div class="row" style="display:flex;justify-content:space-between;font-size:15px"><span style="color:#969696">Per payment</span><span>0.06</span></div>
+<div class="row" style="display:flex;justify-content:space-between;font-size:15px"><span style="color:#969696">Per day</span><span>0.10</span></div>
+<div class="row" style="display:flex;justify-content:space-between;font-size:15px"><span style="color:#969696">Total until 31 Dec</span><span>0.085 of 0.30</span></div>
+<div style="height:4px;background:#181818;border-radius:9999px;margin-top:4px"><div class="bar" style="width:28%;height:100%;background:#da291c;border-radius:9999px"></div></div>
+<div class="small">Only bills and subscriptions, only merchants you allowed. Revoke on-chain in one tap, no gas.</div>
+</div>
+</div>
+<div style="display:flex;flex-direction:column;gap:12px">
+<div class="cd" style="box-shadow:inset 3px 0 0 #da291c">
+<div class="ey" style="color:#ff6b5e">From your agent</div>
+<div style="font:300 22px/1.3 'IBM Plex Sans',sans-serif;margin-top:10px">CloudBox renews in 2 days. You haven't opened it since 9 Nov. Stop it?</div>
+<div class="small" style="margin-top:6px">Based on a usage record signed by CloudBox.</div>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:16px"><button class="b bw" onClick="{{ demoStop }}">Stop it</button><button class="b bg" onClick="{{ demoKeep }}">Keep</button></div>
+<sc-if value="{{ demoMsg }}" hint-placeholder-val="{{ false }}"><div class="pop small" style="margin-top:12px;color:#fff">{{ demoMsg }}</div></sc-if>
+</div>
+<div class="cd" style="box-shadow:inset 3px 0 0 #da291c">
+<div class="ey" style="color:#ff6b5e">From your agent</div>
+<div style="font:300 22px/1.3 'IBM Plex Sans',sans-serif;margin-top:10px">News+ raised its price from 0.010 to 0.015. Keep paying it?</div>
+<div class="small" style="margin-top:6px">Compared across two signed receipts.</div>
+</div>
+</div>
+</div>
+</section>
+
+<!-- Merchants -->
+<section class="sec" id="merchants">
+<div class="wrap g2">
+<div style="display:flex;flex-direction:column;gap:20px">
+<div class="ey red">For merchants</div>
+<h2 class="h2">Give your customers receipts their wallet can read.</h2>
+<p class="body" style="font-size:17px;line-height:27px">Apply once. We review your business and register your signing key on Aevum for you. You pay no gas and send no transaction.</p>
+<div style="display:flex;flex-direction:column;gap:0">
+<div class="sr" style="border-color:#303030;align-items:flex-start"><span class="mono" style="color:#da291c;padding-top:3px">01</span><div style="flex:1"><div style="font-weight:600">Apply</div><div class="small">Business details, payout address and category.</div></div></div>
+<div class="sr" style="border-color:#303030;align-items:flex-start"><span class="mono" style="color:#da291c;padding-top:3px">02</span><div style="flex:1"><div style="font-weight:600">Get your signing key</div><div class="small">Bring an ML-DSA-65 public key, or we send a signing kit that creates one on your server. We never hold your private key.</div></div></div>
+<div class="sr" style="border-color:#303030;align-items:flex-start"><span class="mono" style="color:#da291c;padding-top:3px">03</span><div style="flex:1"><div style="font-weight:600">We register you</div><div class="small">Your payout and key go on the MerchantRegistry. You get a merchant ID.</div></div></div>
+<div class="sr" style="border-color:#303030;border-bottom:0;align-items:flex-start"><span class="mono" style="color:#da291c;padding-top:3px">04</span><div style="flex:1"><div style="font-weight:600">Sign receipts</div><div class="small">Your server signs each receipt digest at checkout. Customers see Verified.</div></div></div>
+</div>
+<div class="small">Customers can pay you without this. Registration only adds verified receipts and lets agents pay your subscriptions.</div>
+</div>
+
+<div class="cd" style="padding:28px">
+<sc-if value="{{ notSent }}" hint-placeholder-val="{{ true }}">
+<div style="display:flex;flex-direction:column;gap:18px">
+<div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><div class="ey">Merchant application</div><span class="no">Testnet</span></div>
+
+<div class="frow" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px">
+<label class="label">Business name<input class="in {{ errName }}" value="{{ f.name }}" onChange="{{ setName }}" placeholder="CloudBox"></label>
+<label class="label">Website or store link<input class="in {{ errSite }}" value="{{ f.site }}" onChange="{{ setSite }}" placeholder="cloudbox.example"></label>
+</div>
+<label class="label">Contact email<input class="in {{ errEmail }}" type="email" value="{{ f.email }}" onChange="{{ setEmail }}" placeholder="billing@cloudbox.example"></label>
+<label class="label">Payout address on Aevum<input class="in {{ errPayout }}" style="font-family:'IBM Plex Mono',monospace;font-size:14px" value="{{ f.payout }}" onChange="{{ setPayout }}" placeholder="0x…"></label>
+<sc-if value="{{ showPayoutErr }}" hint-placeholder-val="{{ false }}"><div class="err" style="margin-top:-10px">Use a 0x address with 40 hex characters.</div></sc-if>
+
+<div style="display:flex;flex-direction:column;gap:8px">
+<div style="font-size:12px;letter-spacing:.32px;color:#969696">Category</div>
+<div style="display:flex;gap:8px;flex-wrap:wrap">
+<sc-for list="{{ cats }}" as="c" hint-placeholder-count="4"><button class="chip" style="{{ c.style }}" onClick="{{ c.pick }}">{{ c.label }}</button></sc-for>
+</div>
+</div>
+
+<label class="label">What you sell<textarea class="in ta" value="{{ f.sell }}" onChange="{{ setSell }}" placeholder="Cloud storage, monthly plan 0.02 tUSD8"></textarea></label>
+
+<div style="display:flex;flex-direction:column;gap:8px">
+<div style="font-size:12px;letter-spacing:.32px;color:#969696">Signing key</div>
+<div style="display:flex;gap:8px;flex-wrap:wrap">
+<sc-for list="{{ keys }}" as="k" hint-placeholder-count="2"><button class="chip" style="{{ k.style }}" onClick="{{ k.pick }}">{{ k.label }}</button></sc-for>
+</div>
+</div>
+<sc-if value="{{ hasKey }}" hint-placeholder-val="{{ false }}">
+<label class="label">ML-DSA-65 public key (hex, 1,952 bytes)<textarea class="in ta {{ errKey }}" style="font-family:'IBM Plex Mono',monospace;font-size:13px" value="{{ f.key }}" onChange="{{ setKey }}" placeholder="0x…"></textarea></label>
+</sc-if>
+
+<label style="display:flex;gap:10px;align-items:flex-start;font-size:14px;line-height:1.45;color:#c8c8c8;cursor:pointer"><input type="checkbox" checked="{{ f.ack }}" onChange="{{ setAck }}" style="margin-top:3px;accent-color:#da291c">I understand PhilaePay runs on the Aevum testnet and payments use test tUSD8.</label>
+<sc-if value="{{ showErr }}" hint-placeholder-val="{{ false }}"><div class="err">{{ errText }}</div></sc-if>
+<button class="b bp" style="width:100%" onClick="{{ submit }}">Send application</button>
+<div class="small">We reply within two working days. Registration is free.</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ sent }}" hint-placeholder-val="{{ false }}">
+<div class="scr" style="display:flex;flex-direction:column;gap:18px">
+<div class="pop" style="width:56px;height:56px;border-radius:9999px;background:#03904a;display:flex;align-items:center;justify-content:center"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+<div class="ey">Application received</div>
+<h3 style="margin:0;font:300 30px/36px 'IBM Plex Sans',sans-serif;letter-spacing:-.3px">Thanks, {{ f.name }}.</h3>
+<div style="display:flex;gap:10px;align-items:center"><span class="small">Reference</span><span class="mono" style="background:#181818;border-radius:4px;padding:6px 10px">{{ ref }}</span></div>
+<div>
+<div class="sr" style="border-color:#444"><span>Review</span><span class="small">Within 2 working days</span></div>
+<div class="sr" style="border-color:#444"><span>{{ keyStep }}</span><span class="small">{{ keyStepNote }}</span></div>
+<div class="sr" style="border-color:#444;border-bottom:0"><span>Register on Aevum</span><span class="small">We pay the gas</span></div>
+</div>
+<div class="small">We will write to <span style="color:#fff">{{ f.email }}</span> with your merchant ID and the signing SDK.</div>
+<button class="b bg" onClick="{{ reset }}">Send another application</button>
+</div>
+</sc-if>
+</div>
+</div>
+</section>
+
+<!-- FAQ -->
+<section class="sec" id="faq">
+<div class="wrap"><div style="display:flex;flex-direction:column;gap:32px;max-width:860px">
+<div class="ey red">Questions</div>
+<div>
+<sc-for list="{{ faqs }}" as="q" hint-placeholder-count="5">
+<div class="qa"><button onClick="{{ q.toggle }}"><span class="qq">{{ q.q }}</span><span class="qs">{{ q.sign }}</span></button><sc-if value="{{ q.open }}" hint-placeholder-val="{{ false }}"><p class="body scr">{{ q.a }}</p></sc-if></div>
+</sc-for>
+</div>
+</div>
+</div>
+</section>
+
+<footer class="foot">
+<div class="wrap" style="display:flex;justify-content:space-between;align-items:center;gap:24px;flex-wrap:wrap">
+<a href="#top" class="wm">Philae<b>Pay</b></a>
+<div class="small">Built for QDay Aevum Builder Challenge #1. Testnet only: tUSD8 has no value.</div>
+</div>
+</footer>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":4920}}'>
+class Component extends DCLogic {
+    state = {
+        f: { name: '', site: '', email: '', payout: '', cat: 'subscription', sell: '', keyMode: 'kit', key: '', ack: false },
+        tried: false,
+        sent: false,
+        ref: '',
+        demoMsg: '',
+        faqOpen: 0,
+    };
+
+    renderVals() {
+        const s = this.state;
+        const f = s.f;
+        const set = (field, checkbox) => (e) => this.setState({ f: { ...this.state.f, [field]: checkbox ? e.target.checked : e.target.value } });
+        const okName = f.name.trim().length > 1;
+        const okSite = f.site.trim().length > 3;
+        const okEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim());
+        const okPayout = /^0x[0-9a-fA-F]{40}$/.test(f.payout.trim());
+        const okKey = f.keyMode === 'kit' || /^0x[0-9a-fA-F]{64,}$/.test(f.key.trim());
+        const valid = okName && okSite && okEmail && okPayout && okKey && f.ack;
+        const bad = (ok) => (s.tried && !ok ? 'bad' : '');
+        const pick = (on) => (on ? 'background:#fff;color:#181818' : 'background:#181818;color:#fff;box-shadow:inset 0 0 0 1px #666');
+        const catList = [['subscription', 'Subscription'], ['utility', 'Utility'], ['groceries', 'Groceries'], ['other', 'Other']];
+        const keyList = [['kit', 'Send me the signing kit'], ['have', 'I have a public key']];
+        const faqList = [
+            ['Is PhilaePay custodial?', 'No. Your 12-word recovery phrase is generated in your browser, encrypted with your device password and stored only on your device. We keep your email and your public address, nothing else.'],
+            ['Can I pay someone who is not a registered merchant?', 'Yes. Any address can receive tUSD8. The payment simply shows "No receipt", because there is no merchant signature to check.'],
+            ['What does post-quantum mean here?', 'Merchants sign receipts with ML-DSA-65, a NIST-standardised signature scheme designed to resist quantum computers. The signing key is recorded on Aevum, so anyone can check a receipt against the key that was valid when you paid.'],
+            ['What can the agent do with my money?', 'Only pay bills and subscriptions you allowed, from merchants you allowed, under per-payment, daily and total caps, until an expiry date. It cannot withdraw or send to other addresses. You can revoke it on-chain in one tap.'],
+            ['Why do merchants apply instead of signing up instantly?', 'During the testnet we review each merchant so the names you see on receipts are real businesses. We register the merchant on Aevum for them, so they never need gas.'],
+        ];
+        return {
+            f,
+            notSent: !s.sent,
+            sent: s.sent,
+            ref: s.ref,
+            setName: set('name'), setSite: set('site'), setEmail: set('email'), setPayout: set('payout'), setSell: set('sell'), setKey: set('key'), setAck: set('ack', true),
+            errName: bad(okName), errSite: bad(okSite), errEmail: bad(okEmail), errPayout: bad(okPayout), errKey: bad(okKey),
+            showPayoutErr: s.tried && f.payout.trim().length > 0 && !okPayout,
+            showErr: s.tried && !valid,
+            errText: !f.ack && okName && okSite && okEmail && okPayout && okKey ? 'Please confirm you understand this is the testnet.' : 'Check the fields marked in red.',
+            hasKey: f.keyMode === 'have',
+            cats: catList.map(([id, label]) => ({ label, style: pick(f.cat === id), pick: () => this.setState({ f: { ...this.state.f, cat: id } }) })),
+            keys: keyList.map(([id, label]) => ({ label, style: pick(f.keyMode === id), pick: () => this.setState({ f: { ...this.state.f, keyMode: id } }) })),
+            keyStep: f.keyMode === 'kit' ? 'Signing kit' : 'Key check',
+            keyStepNote: f.keyMode === 'kit' ? 'Creates your key on your server' : 'We verify the key format',
+            submit: () => {
+                if (!valid) { this.setState({ tried: true }); return; }
+                const n = String(Math.floor(1000 + Math.random() * 9000));
+                this.setState({ sent: true, tried: false, ref: 'PP-M-' + n });
+            },
+            reset: () => this.setState({ sent: false, tried: false, f: { name: '', site: '', email: '', payout: '', cat: 'subscription', sell: '', keyMode: 'kit', key: '', ack: false } }),
+            demoMsg: s.demoMsg,
+            demoStop: () => this.setState({ demoMsg: 'Stopped. No transaction sent; CloudBox will not renew.' }),
+            demoKeep: () => this.setState({ demoMsg: 'Kept. I will ask again next month.' }),
+            faqs: faqList.map(([q, a], index) => ({ q, a, open: s.faqOpen === index, sign: s.faqOpen === index ? '−' : '+', toggle: () => this.setState({ faqOpen: this.state.faqOpen === index ? -1 : index }) })),
+        };
+    }
+}
+</script>
+</body>
+</html>

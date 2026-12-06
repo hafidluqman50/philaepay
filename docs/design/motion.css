@@ -1,0 +1,27 @@
+@keyframes print{from{clip-path:inset(0 0 100% 0);transform:translateY(-8px)}to{clip-path:inset(0 0 0 0);transform:none}}
+@keyframes feed{from{opacity:0;filter:blur(3px);transform:translateY(-6px)}to{opacity:1;filter:none;transform:none}}
+@keyframes slip{0%{transform:translateY(-100%)}100%{transform:translateY(0)}}
+@keyframes ink{from{width:0}}
+@keyframes bump{0%{transform:translateY(0)}40%{transform:translateY(-4px) scale(1.12)}100%{transform:none}}
+@keyframes up{from{transform:translateY(100%)}to{transform:none}}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+@keyframes toast{0%{opacity:0;transform:translateY(-14px)}10%,85%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-6px)}}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes pop{0%{opacity:0;transform:scale(.5)}60%{transform:scale(1.1)}100%{opacity:1;transform:none}}
+@keyframes grow{from{width:0}}
+@keyframes shine{from{transform:translateX(-120%) skewX(-20deg)}to{transform:translateX(260%) skewX(-20deg)}}
+@keyframes deal{from{opacity:0;transform:translateY(24px) rotate(-3deg) scale(.96)}to{opacity:1;transform:none}}
+@keyframes orbit{to{transform:rotate(360deg)}}
+.scr{animation:print .5s cubic-bezier(.65,0,.35,1) both}
+.stg>*{animation:feed .35s steps(6,end) both}
+.stg>*:nth-child(1){animation-delay:.12s}.stg>*:nth-child(2){animation-delay:.2s}.stg>*:nth-child(3){animation-delay:.28s}.stg>*:nth-child(4){animation-delay:.36s}.stg>*:nth-child(5){animation-delay:.44s}.stg>*:nth-child(6){animation-delay:.52s}.stg>*:nth-child(7){animation-delay:.6s}.stg>*:nth-child(n+8){animation-delay:.68s}
+.odo{display:inline-flex;height:1.1em;overflow:hidden;line-height:1.1em;vertical-align:bottom}.odo .col{display:flex;flex-direction:column;transition:transform .9s cubic-bezier(.65,0,.35,1)}
+.navi{position:absolute;top:8px;height:44px;border-radius:9999px;background:#303030;transition:left .38s cubic-bezier(.65,0,.35,1)}
+.tab svg{transition:stroke .2s}.tab .act{animation:bump .4s ease both}
+.sw{width:44px;height:26px;border-radius:9999px;border:0;padding:3px;cursor:pointer;transition:background .25s;display:flex}.sw span{width:20px;height:20px;border-radius:9999px;background:#fff;transition:transform .25s cubic-bezier(.65,0,.35,1)}
+.cyc{height:4px;border-radius:9999px;background:#181818;overflow:hidden}.cyc span{display:block;height:100%;border-radius:9999px;animation:ink 1s cubic-bezier(.65,0,.35,1) both}
+.card{animation:deal .6s cubic-bezier(.65,0,.35,1) both;transition:transform .2s}.card:active{transform:scale(.98)}.card+.card{animation-delay:.12s}.shine{position:absolute;top:0;bottom:0;left:0;width:40%;background:linear-gradient(90deg,transparent,rgba(255,255,255,.12),transparent);animation:shine 1.6s ease .3s both;pointer-events:none}
+.bd{animation:fade .2s both;z-index:3}.sheet{animation:up .42s cubic-bezier(.65,0,.35,1) both;z-index:4}
+.toast{animation:toast 2.6s ease both}.spin{animation:spin .8s linear infinite}.pop{animation:pop .45s cubic-bezier(.2,.8,.2,1) both}
+.bar{animation:grow .8s cubic-bezier(.2,.8,.2,1) both}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
