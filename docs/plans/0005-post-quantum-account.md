@@ -2,13 +2,14 @@
 
 | | |
 |---|---|
-| **Version** | 1.4 |
+| **Version** | 1.5 |
 | **Status** | Draft for review |
 | **Date Created** | 2026-12-06 |
 | **Last Updated** | 2026-12-06 |
 
 | Version | Date | Change |
 |---|---|---|
+| 1.5 | 2026-12-06 | Contract scope folders: every account-family contract moves to `smart-contract/src/accounts/`, tests mirror it in `test/accounts/`. Shared protocol stays at `src/` root. Records the folder-to-scope mapping. |
 | 1.4 | 2026-12-06 | §3.6 final: relayer key (`ECC_SECG_P256K1` / `ECDSA_SHA_256`) and agent key (`ML_DSA_65` / `ML_DSA_SHAKE_256`) both in AWS KMS with a pinned key policy. Owner key stays with the user. States that a stolen relayer key cannot move funds, only spend gas and censor. |
 | 1.3 | 2026-12-06 | §3.6 rewritten: all critical keys go to AWS KMS `ML_DSA_65`, with the owner key as the stated exception. Records that a KMS-held owner key makes the account custodial, which contradicts the self-custody claim and `AGENTS.md` §3.2, and asks for an explicit decision if custodial is intended. |
 | 1.2 | 2026-12-06 | New §3.6 on key custody. Owner key stays in the device vault. Agent key moves to AWS KMS `ML_DSA_65` (FIPS 140-3 Level 3 HSM), with on-prem PKCS#11 v3.2 and encrypted-at-rest as documented alternatives. States what KMS does and does not fix, and the exact claim the pitch may make. |
@@ -262,12 +263,14 @@ smart-contract/
 ├── lib/mldsa/                              [VENDOR] pinned verifier, never edited
 ├── src/
 │   ├── PhilaePayRouter.sol                 [MODIFY] session key `bytes32 pkHash`, ML-DSA session check
-│   ├── PhilaeAccount.sol                   [NEW] ERC-1271 verification and execute
-│   ├── PhilaeAccountFactory.sol            [NEW] CREATE2 deploy and address derivation
-│   └── MLDSAVerifier.sol                   [NEW] adapter over the vendored verifier
-├── test/PhilaeAccount.t.sol                [NEW]
-├── test/PhilaeAccountFactory.t.sol         [NEW] address determinism, redeploy, prefunded address
-├── test/MLDSAVerifier.t.sol                [NEW] vector and gas
+│   ├── MerchantRegistry.sol                [UNCHANGED]
+│   └── accounts/                           [NEW] every account-family contract lives here
+│       ├── PhilaeAccount.sol               [NEW] ERC-1271 verification and execute
+│       ├── PhilaeAccountFactory.sol        [NEW] CREATE2 deploy and address derivation
+│       └── MLDSAVerifier.sol               [NEW] adapter over the vendored verifier
+├── test/accounts/PhilaeAccount.t.sol       [NEW]
+├── test/accounts/PhilaeAccountFactory.t.sol [NEW] address determinism, redeploy, prefunded address
+├── test/accounts/MLDSAVerifier.t.sol       [NEW] vector and gas
 └── test/fork/AevumAccount.t.sol            [NEW] real tUSD8 on a fork
 backend/
 ├── src/indexer/indexer.go                  [MODIFY] transfers to and from account addresses
