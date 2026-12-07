@@ -2,13 +2,14 @@
 
 | | |
 |---|---|
-| **Version** | 1.3 |
+| **Version** | 1.4 |
 | **Status** | Draft for review |
 | **Date Created** | 2026-12-06 |
 | **Last Updated** | 2026-12-06 |
 
 | Version | Date | Change |
 |---|---|---|
+| 1.4 | 2026-12-06 | §3.6 final: relayer key (`ECC_SECG_P256K1` / `ECDSA_SHA_256`) and agent key (`ML_DSA_65` / `ML_DSA_SHAKE_256`) both in AWS KMS with a pinned key policy. Owner key stays with the user. States that a stolen relayer key cannot move funds, only spend gas and censor. |
 | 1.3 | 2026-12-06 | §3.6 rewritten: all critical keys go to AWS KMS `ML_DSA_65`, with the owner key as the stated exception. Records that a KMS-held owner key makes the account custodial, which contradicts the self-custody claim and `AGENTS.md` §3.2, and asks for an explicit decision if custodial is intended. |
 | 1.2 | 2026-12-06 | New §3.6 on key custody. Owner key stays in the device vault. Agent key moves to AWS KMS `ML_DSA_65` (FIPS 140-3 Level 3 HSM), with on-prem PKCS#11 v3.2 and encrypted-at-rest as documented alternatives. States what KMS does and does not fix, and the exact claim the pitch may make. |
 | 1.1 | 2026-12-06 | Agent signature is ML-DSA, not ECDSA. Owner signs the grant once; the agent signs each payment against it. Session identity becomes `bytes32 pkHash`. New §3.3a. §3.1 records that the only remaining secp256k1 signature is the relayer's protocol signature, which carries no authority over funds. §3.5 states the gas consequence for agent payments. |
@@ -203,40 +204,44 @@ address  = CREATE2(factory, salt, keccak256(initCode))
 
 Every authorization now pays the ML-DSA cost: owner grant, owner payment and agent payment. The agent path is no longer cheap. This is the price of removing ECDSA from authorizations and must be stated in the pitch rather than hidden.
 
-### 3.6 Where the ML-DSA keys live
+### 3.6 Where the keys live
 
-Every critical key goes into AWS KMS `ML_DSA_65`, with one deliberate exception that has to be argued rather than assumed.
+The split is by who holds the key, not by how important it is.
 
-**Keys that go to AWS KMS.**
+**Infrastructure keys — all in AWS KMS.**
 
-| Key | Who uses it | Why KMS |
-|---|---|---|
-| **Agent session key** | The executor, signing each agent payment | Signs while the user is offline; must not sit in a config file or a database row |
-| **Backend operator key**, if it ever signs | Deployment and maintenance | Same reason: no key material on disk |
+| Key | Key spec | Who uses it | Why it is in KMS |
+|---|---|---|---|
+| **Relayer key** | `ECC_SECG_P256K1`, `ECDSA_SHA_256` | The service that submits every transaction | It pays gas and appears as `tx.origin`. Leaking it burns the operator balance and lets an attacker censor; KMS removes key material from disk. |
+| **Agent session key** | `ML_DSA_65`, `ML_DSA_SHAKE_256` | The executor, signing each agent payment | Signs while the user is offline. This is the key that authorizes money to move. |
 
-- KMS generates the key, never exports the private key, and signs inside a FIPS 140-3 Level 3 validated HSM. Each call is IAM-authorised and recorded in CloudTrail.
-- The key policy allows `Sign` only for the executor role, only with `ML_DSA_SHAKE_256`, and only with `RAW` or `EXTERNAL_MU` with a 64-byte μ.
-- Rotation is a new key version; the router accepts a new `pkHash` only through a new owner grant.
+Both are verified against the AWS KMS key spec reference: `ECC_SECG_P256K1` is supported with `ECDSA_SHA_256` and documented as the spec to use for cryptocurrencies; `ML_DSA_65` is supported with `ML_DSA_SHAKE_256`, keys are created and used inside FIPS 140-3 Level 3 validated HSMs, and the private key never leaves KMS.
 
-**The exception: the owner key stays on the device.**
+Key policy for both:
 
-This is the decision that cannot be glossed over. Moving the owner key into KMS makes the account **custodial**: the backend, or anyone who compromises it, can ask KMS to sign an owner payment and move the funds without the user's device.
+- `Sign` allowed only for the executor role.
+- Algorithm pinned: `ECDSA_SHA_256` for the relayer key, `ML_DSA_SHAKE_256` for the agent key.
+- `MessageType` pinned: `DIGEST` for the relayer transaction hash, `RAW` or `EXTERNAL_MU` for the agent digest.
+- Every call is recorded in CloudTrail with the principal that made it.
+- Rotation is a new key: the relayer address changes, or the agent gets a new `pkHash` through a new owner grant.
 
-That breaks three things at once:
+The relayer still cannot move funds. Its key authorizes only the transaction envelope. It cannot alter `to`, `amount`, `merchantId` or any signed field, because those are covered by the owner's or agent's signature. A compromised relayer key costs gas and can censor. That is all.
 
-1. **The security claim** — "only your device can authorize a payment" becomes false.
-2. **The custody claim** — the product is no longer self-custodial and the pitch cannot say it is.
-3. **A repo rule** — `AGENTS.md` §3.2: the backend never receives, stores or derives a private key or seed phrase.
+**User keys — stay with the user.**
 
-The owner key therefore stays derived from the seed in the device vault, decrypted only for a grant or a direct payment. Its mitigation is a second owner key registered at creation (D-6), not KMS.
+The owner key belongs to the user, so it is not in the operator's infrastructure. Putting it in the operator's KMS would make the product custodial without any security gain:
 
-If custodial is genuinely acceptable, say so and this section gets rewritten to state it plainly in the pitch. It cannot be custodial in practice and self-custodial in the claim.
+- It is derived from the seed, held in the device vault, decrypted only for a grant or a direct payment.
+- KMS cannot help, because the user is present when it signs; there is no offline signing to protect.
+- Moving it to KMS would let the operator sign an owner payment without the device. That contradicts the self-custody claim and `AGENTS.md` §3.2, which says the backend never receives, stores or derives a private key or seed phrase.
+
+If the owner is meant to be custodial too, say so; the pitch claim and `AGENTS.md` §3.2 change with it.
 
 **What KMS fixes, and what it does not.**
 
-- Removes the "private key in a config file or a database row" failure, which is the failure that actually loses funds.
-- Does **not** remove trust in the executor as an actor: a compromised backend can still ask KMS to sign agent payments, up to the cap. The chain caps and the pinned payout bound the damage, not the KMS.
-- The honest claim: **a stolen agent key cannot send funds anywhere except allowlisted payouts, up to the cap, before expiry.** That sentence goes in `THREAT_MODEL.md` and in the pitch.
+- Fixes the failure that actually loses money: private keys in a config file, a database row or a container env var.
+- Does **not** remove trust in the executor as an actor: a compromised backend can still ask KMS to sign agent payments, up to the cap.
+- The honest claim: **a stolen agent key cannot send funds anywhere except allowlisted payouts, up to the cap, before expiry; a stolen relayer key cannot move funds at all.** That sentence goes in `THREAT_MODEL.md` and in the pitch.
 
 **Rotation and revocation.**
 
