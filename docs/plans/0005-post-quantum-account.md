@@ -2,13 +2,14 @@
 
 | | |
 |---|---|
-| **Version** | 1.1 |
+| **Version** | 1.2 |
 | **Status** | Draft for review |
 | **Date Created** | 2026-12-06 |
 | **Last Updated** | 2026-12-06 |
 
 | Version | Date | Change |
 |---|---|---|
+| 1.2 | 2026-12-06 | New §3.6 on key custody. Owner key stays in the device vault. Agent key moves to AWS KMS `ML_DSA_65` (FIPS 140-3 Level 3 HSM), with on-prem PKCS#11 v3.2 and encrypted-at-rest as documented alternatives. States what KMS does and does not fix, and the exact claim the pitch may make. |
 | 1.1 | 2026-12-06 | Agent signature is ML-DSA, not ECDSA. Owner signs the grant once; the agent signs each payment against it. Session identity becomes `bytes32 pkHash`. New §3.3a. §3.1 records that the only remaining secp256k1 signature is the relayer's protocol signature, which carries no authority over funds. §3.5 states the gas consequence for agent payments. |
 | 1.0 | 2026-12-06 | Initial draft for review. Smart account holds the funds; the owner authorizes with ML-DSA-65 verified on chain through the router's existing ERC-1271 path. Supersedes the EOA premise of `0002` §1 and the non-goals in `0001` §3.11. §3.0 states what is and is not used: no ERC-4337, no EntryPoint, no bundler, no Alto, no `UserOperation`, no paymaster. §3.4 specifies account creation. Records that a contract account cannot produce an EIP-2612 permit, so the owner path is `execute(approve)` then `router.pay`. |
 
@@ -201,7 +202,42 @@ address  = CREATE2(factory, salt, keccak256(initCode))
 
 Every authorization now pays the ML-DSA cost: owner grant, owner payment and agent payment. The agent path is no longer cheap. This is the price of removing ECDSA from authorizations and must be stated in the pitch rather than hidden.
 
-### 3.6 Out of scope
+### 3.6 Where the ML-DSA keys live
+
+Two keys, two owners, two mitigations. They must not be treated the same.
+
+**Owner key — stays on the device.**
+
+- Derived from the seed, held in the encrypted vault, decrypted only for a grant or a direct payment.
+- The backend never receives it, never stores it, never logs it.
+- Cost: if the device and the phrase are both lost, the funds are lost. That goes in the onboarding copy.
+- Zero-cost mitigation: a second owner key can be registered on the account at creation so either key can authorize. Listed as D-6.
+
+**Agent key — the real exposure.**
+
+An autonomous agent signs while the user is offline, so the key cannot live in a device vault. It has to live where the executor runs.
+
+| Option | What it gives | What it costs |
+|---|---|---|
+| **AWS KMS `ML_DSA_65`** | Key generated and used inside FIPS 140-3 Level 3 validated HSMs; the private key never leaves KMS; every signature is an IAM-authorised call recorded in CloudTrail | Vendor dependency; the executor can still request any signature the key policy allows, so the policy must be narrowed |
+| **On-prem HSM, PKCS#11 v3.2** (Luna 7, SoftHSM v3+) | Same guarantee without a cloud vendor | Operational burden; not viable for a hackathon |
+| **Encrypted key at rest in the backend** | Simplest, no external dependency | Backend compromise equals key compromise; blast radius is the remaining cap to allowlisted payouts |
+
+Verdict for this build: **AWS KMS `ML_DSA_65`** for the agent key, with encrypted-at-rest documented as the fallback when KMS is not available. Verified against the AWS KMS documentation: ML-DSA keys are created and used inside FIPS 140-3 Level 3 validated HSMs, and `Sign` accepts the `RAW` message type up to 4 KB or `EXTERNAL_MU` with a 64-byte μ.
+
+**What it fixes, and what it does not.**
+
+- Removes the "private key in a config file or a database row" failure, which is the failure that actually loses funds.
+- Does **not** remove trust in the executor as an actor: a compromised backend can still ask KMS to sign, up to the cap. The chain caps and the pinned payout bound the damage, not the KMS.
+- The honest claim: **a stolen agent key cannot send funds anywhere except allowlisted payouts, up to the cap, before expiry.** That sentence goes in `THREAT_MODEL.md` and in the pitch.
+
+**Rotation and revocation.**
+
+- Rotating the agent key is a new grant signed by the owner. No contract upgrade.
+- Revoking clears the session; the old key then signs payloads the router rejects.
+- The KMS key policy allows only the executor role to call `Sign`, and only with `ML_DSA_SHAKE_256`.
+
+### 3.7 Out of scope
 
 - No ERC-4337, no EntryPoint, no `UserOperation`, no bundler, no paymaster. The relayer in `backend/src/service/external/chain_service.go` remains the only submitter.
 - The router changes: the session key becomes `bytes32 pkHash`, `_requireSessionAuthorized` verifies ML-DSA instead of `ECDSA.recover`, and the router is redeployed at a new address. The registry is unchanged.
@@ -358,3 +394,5 @@ sequenceDiagram
 | D-3 | Deploy at signup or on first action | account creation, gas | on first action, bundled with the first signed payment |
 | D-4 | Recovery when the seed is lost | onboarding copy | not in this plan; state it as unavailable |
 | D-5 | Whether the EOA path is removed or kept behind a flag | rollout | keep behind a flag until §8 is green, then remove |
+| D-6 | Second owner key as recovery signer | account creation | register a second `pkHash` at creation so either key can authorize |
+| D-7 | Agent key custody | executor | AWS KMS `ML_DSA_65`; encrypted-at-rest only as fallback |
