@@ -2,13 +2,14 @@
 
 | | |
 |---|---|
-| **Version** | 1.0 |
+| **Version** | 1.1 |
 | **Status** | Draft for review |
 | **Date Created** | 2026-12-06 |
 | **Last Updated** | 2026-12-06 |
 
 | Version | Date | Change |
 |---|---|---|
+| 1.1 | 2026-12-06 | Agent signature is ML-DSA, not ECDSA. Owner signs the grant once; the agent signs each payment against it. Session identity becomes `bytes32 pkHash`. New §3.3a. §3.1 records that the only remaining secp256k1 signature is the relayer's protocol signature, which carries no authority over funds. §3.5 states the gas consequence for agent payments. |
 | 1.0 | 2026-12-06 | Initial draft for review. Smart account holds the funds; the owner authorizes with ML-DSA-65 verified on chain through the router's existing ERC-1271 path. Supersedes the EOA premise of `0002` §1 and the non-goals in `0001` §3.11. §3.0 states what is and is not used: no ERC-4337, no EntryPoint, no bundler, no Alto, no `UserOperation`, no paymaster. §3.4 specifies account creation. Records that a contract account cannot produce an EIP-2612 permit, so the owner path is `execute(approve)` then `router.pay`. |
 
 ---
@@ -82,20 +83,24 @@ Step 1 sets the allowance the router requires at `_requireAllowance`. `payWithPe
 
 ### 3.1 Roles
 
-Three roles, not four. There is no bundler and no EntryPoint in this design.
+Three roles. There is no bundler and no EntryPoint in this design.
 
-| Role | Signature | Can move funds | Bounded by |
-|---|---|---|---|
-| **Owner** | ML-DSA-65 | yes, to any address, and through the router | nothing but its own signature |
-| **Agent** | ECDSA session key | yes, through the router only | allowlisted payout per merchant, per-payment cap, daily cap, total cap, expiry |
-| **Relayer** | ECDSA | no | submits the transaction the account or user signed; cannot alter it |
+| Role | Signature | Signs when | Can move funds | Bounded by |
+|---|---|---|---|---|
+| **Owner** | ML-DSA-65 | once per grant, and once per direct payment | yes, to any address, and through the router | nothing but its own signature |
+| **Agent** | ML-DSA-65 | every agent payment, against a grant the owner signed once | yes, through the router only | allowlisted payout per merchant, per-payment cap, daily cap, total cap, expiry |
+| **Relayer** | secp256k1 | every transaction it submits | no | carries bytes it cannot alter; has no admin function and no allowance |
+
+The owner signs **once**. The grant fixes the agent's authority; after that the owner does not appear again until the next grant or a revoke. The agent signs each payment against that grant.
 
 Rules that make the claim hold:
 
-- The account has no ECDSA owner path. `ecrecover` is not used for owner authorization.
-- The agent's only spending path is the router, which checks the session and the pinned payout. The agent cannot call `execute` on the account.
-- Revoke is ECDSA and cheap, because it is a safe action.
+- No ECDSA anywhere in an authorization. Owner is ML-DSA, agent is ML-DSA, session identity is a `bytes32 pkHash`.
+- The agent's only spending path is the router, which checks the grant and the pinned payout. The agent cannot call `execute` on the account.
+- The relayer has no privilege. It cannot change `to`, `amount`, `merchantId` or any signed field, because all of them are covered by the ML-DSA signature. A compromised relayer costs its own gas and can censor, but cannot move funds.
 - Stop stays off-chain, unchanged.
+
+**The one secp256k1 signature that remains:** the protocol-level signature of the transaction the relayer submits. It is the Ethereum wire format, not an authorization over funds. Until Aevum has native PQ transactions there is no alternative, and it grants no custody. A relay-submitted payload is self-contained, so any other relayer can submit the same signed bytes.
 
 ### 3.2 Key derivation
 
@@ -118,9 +123,29 @@ BIP39 mnemonic (24 words)
 Only two external capabilities are needed:
 
 - `isValidSignature(bytes32 hash, bytes signature)` — ERC-1271. The router calls this once per payment through `SignatureChecker`. It returns the ERC-1271 magic value only if the ML-DSA signature verifies.
-- `execute(address target, uint256 value, bytes data, bytes ownerSignature)` — lets the account call `tUSD8.transfer`, `approve(router, amount)` and the router's `pay`/`payWithPermit` **as the account**, which is what `safeTransferFrom` requires.
+- `execute(address target, uint256 value, bytes data, bytes ownerSignature)` — lets the account call `tUSD8.transfer`, `approve(router, amount)` and the router's `pay` **as the account**, which is what `safeTransferFrom` requires.
 
 Everything else the router already does. The account does not need `validateUserOp`, `handleOps`, an EntryPoint, or a paymaster deposit.
+
+### 3.3a Agent grant
+
+The owner signs the grant once. Everything the agent may do is fixed there:
+
+```text
+grant {
+  account, agentPkHash, agentId,
+  perPaymentCap, dailyCap, totalCap,
+  categoryMask, expiresAt, nonce, deadline,
+  merchantIdsHash
+}
+signed once by the owner's ML-DSA key
+```
+
+- `agentPkHash` is a `bytes32`, not an `address`. The router stores the session keyed by `pkHash`, checks the agent's ML-DSA signature against it on every payment, and never calls `ecrecover` for an agent.
+- The agent key is generated on the backend and stored there. This is stated plainly: **a compromised backend can spend up to the remaining cap, to allowlisted payouts only, never to an attacker address.**
+- The grant is a single owner signature, not a signature per payment.
+- The allowance the router checks is `tUSD8.allowance(account, router)`, set once by `execute(approve(router, totalCap))`, also signed by the owner. A contract account cannot produce an EIP-2612 permit, so `payWithPermit` is not used for it.
+- Revoke clears the session. It is a safe action, so it may be submitted by the owner or by any funded address using the signed revoke payload.
 
 ### 3.4 Account creation
 
@@ -174,12 +199,12 @@ address  = CREATE2(factory, salt, keccak256(initCode))
 | Account factory deploy, per account | unknown | UNVERIFIED |
 | Aevum `eth_estimateGas` for owner payment and deploy | unknown | UNVERIFIED |
 
-Agent payments stay ECDSA and stay cheap. Only owner authorizations pay the ML-DSA cost.
+Every authorization now pays the ML-DSA cost: owner grant, owner payment and agent payment. The agent path is no longer cheap. This is the price of removing ECDSA from authorizations and must be stated in the pitch rather than hidden.
 
 ### 3.6 Out of scope
 
 - No ERC-4337, no EntryPoint, no `UserOperation`, no bundler, no paymaster. The relayer in `backend/src/service/external/chain_service.go` remains the only submitter.
-- No router change and no session change.
+- The router changes: the session key becomes `bytes32 pkHash`, `_requireSessionAuthorized` verifies ML-DSA instead of `ECDSA.recover`, and the router is redeployed at a new address. The registry is unchanged.
 - No receipt change.
 - No Privy or third-party custody.
 
@@ -189,6 +214,7 @@ Agent payments stay ECDSA and stay cheap. Only owner authorizations pay the ML-D
 smart-contract/
 ├── lib/mldsa/                              [VENDOR] pinned verifier, never edited
 ├── src/
+│   ├── PhilaePayRouter.sol                 [MODIFY] session key `bytes32 pkHash`, ML-DSA session check
 │   ├── PhilaeAccount.sol                   [NEW] ERC-1271 verification and execute
 │   ├── PhilaeAccountFactory.sol            [NEW] CREATE2 deploy and address derivation
 │   └── MLDSAVerifier.sol                   [NEW] adapter over the vendored verifier
@@ -268,7 +294,7 @@ plain send
   -> relayer: account.execute(tUSD8, 0, transfer(to, amount), signature)
 
 agent payment
-  session key: ECDSA sign(payDigest)
+  agent ML-DSA key: sign(payDigest) against the owner-signed grant
   -> relayer: router.pay(...)
   -> router: session policy, pinned payout, caps
   -> router: safeTransferFrom(account, payout, amount)
@@ -311,6 +337,8 @@ sequenceDiagram
 | A valid owner ML-DSA signature authorizes a payment through the router | `TestAccount_OwnerPayment` |
 | A tampered signature is rejected by the router | `TestAccount_RejectsTamperedSignature` |
 | No ECDSA signature can authorize an owner payment | `TestAccount_RejectsEcdsaOwner` |
+| No ECDSA signature can authorize an agent payment | `TestAccount_RejectsEcdsaAgent` |
+| Session keyed by `pkHash`, not `address` | `TestSession_KeyedByPkHash` |
 | The agent session works against the account with no router change | `TestAccount_SessionUnchanged` |
 | Agent payment outside the allowlist reverts | `TestSession_RejectsUnlistedPayout` |
 | Agent payment above any cap reverts | `TestSession_RejectsCaps` |
