@@ -2,13 +2,14 @@
 
 | | |
 |---|---|
-| **Version** | 1.2 |
+| **Version** | 1.3 |
 | **Status** | Draft for review |
 | **Date Created** | 2026-12-06 |
 | **Last Updated** | 2026-12-06 |
 
 | Version | Date | Change |
 |---|---|---|
+| 1.3 | 2026-12-06 | §3.6 rewritten: all critical keys go to AWS KMS `ML_DSA_65`, with the owner key as the stated exception. Records that a KMS-held owner key makes the account custodial, which contradicts the self-custody claim and `AGENTS.md` §3.2, and asks for an explicit decision if custodial is intended. |
 | 1.2 | 2026-12-06 | New §3.6 on key custody. Owner key stays in the device vault. Agent key moves to AWS KMS `ML_DSA_65` (FIPS 140-3 Level 3 HSM), with on-prem PKCS#11 v3.2 and encrypted-at-rest as documented alternatives. States what KMS does and does not fix, and the exact claim the pitch may make. |
 | 1.1 | 2026-12-06 | Agent signature is ML-DSA, not ECDSA. Owner signs the grant once; the agent signs each payment against it. Session identity becomes `bytes32 pkHash`. New §3.3a. §3.1 records that the only remaining secp256k1 signature is the relayer's protocol signature, which carries no authority over funds. §3.5 states the gas consequence for agent payments. |
 | 1.0 | 2026-12-06 | Initial draft for review. Smart account holds the funds; the owner authorizes with ML-DSA-65 verified on chain through the router's existing ERC-1271 path. Supersedes the EOA premise of `0002` §1 and the non-goals in `0001` §3.11. §3.0 states what is and is not used: no ERC-4337, no EntryPoint, no bundler, no Alto, no `UserOperation`, no paymaster. §3.4 specifies account creation. Records that a contract account cannot produce an EIP-2612 permit, so the owner path is `execute(approve)` then `router.pay`. |
@@ -204,38 +205,43 @@ Every authorization now pays the ML-DSA cost: owner grant, owner payment and age
 
 ### 3.6 Where the ML-DSA keys live
 
-Two keys, two owners, two mitigations. They must not be treated the same.
+Every critical key goes into AWS KMS `ML_DSA_65`, with one deliberate exception that has to be argued rather than assumed.
 
-**Owner key — stays on the device.**
+**Keys that go to AWS KMS.**
 
-- Derived from the seed, held in the encrypted vault, decrypted only for a grant or a direct payment.
-- The backend never receives it, never stores it, never logs it.
-- Cost: if the device and the phrase are both lost, the funds are lost. That goes in the onboarding copy.
-- Zero-cost mitigation: a second owner key can be registered on the account at creation so either key can authorize. Listed as D-6.
-
-**Agent key — the real exposure.**
-
-An autonomous agent signs while the user is offline, so the key cannot live in a device vault. It has to live where the executor runs.
-
-| Option | What it gives | What it costs |
+| Key | Who uses it | Why KMS |
 |---|---|---|
-| **AWS KMS `ML_DSA_65`** | Key generated and used inside FIPS 140-3 Level 3 validated HSMs; the private key never leaves KMS; every signature is an IAM-authorised call recorded in CloudTrail | Vendor dependency; the executor can still request any signature the key policy allows, so the policy must be narrowed |
-| **On-prem HSM, PKCS#11 v3.2** (Luna 7, SoftHSM v3+) | Same guarantee without a cloud vendor | Operational burden; not viable for a hackathon |
-| **Encrypted key at rest in the backend** | Simplest, no external dependency | Backend compromise equals key compromise; blast radius is the remaining cap to allowlisted payouts |
+| **Agent session key** | The executor, signing each agent payment | Signs while the user is offline; must not sit in a config file or a database row |
+| **Backend operator key**, if it ever signs | Deployment and maintenance | Same reason: no key material on disk |
 
-Verdict for this build: **AWS KMS `ML_DSA_65`** for the agent key, with encrypted-at-rest documented as the fallback when KMS is not available. Verified against the AWS KMS documentation: ML-DSA keys are created and used inside FIPS 140-3 Level 3 validated HSMs, and `Sign` accepts the `RAW` message type up to 4 KB or `EXTERNAL_MU` with a 64-byte μ.
+- KMS generates the key, never exports the private key, and signs inside a FIPS 140-3 Level 3 validated HSM. Each call is IAM-authorised and recorded in CloudTrail.
+- The key policy allows `Sign` only for the executor role, only with `ML_DSA_SHAKE_256`, and only with `RAW` or `EXTERNAL_MU` with a 64-byte μ.
+- Rotation is a new key version; the router accepts a new `pkHash` only through a new owner grant.
 
-**What it fixes, and what it does not.**
+**The exception: the owner key stays on the device.**
+
+This is the decision that cannot be glossed over. Moving the owner key into KMS makes the account **custodial**: the backend, or anyone who compromises it, can ask KMS to sign an owner payment and move the funds without the user's device.
+
+That breaks three things at once:
+
+1. **The security claim** — "only your device can authorize a payment" becomes false.
+2. **The custody claim** — the product is no longer self-custodial and the pitch cannot say it is.
+3. **A repo rule** — `AGENTS.md` §3.2: the backend never receives, stores or derives a private key or seed phrase.
+
+The owner key therefore stays derived from the seed in the device vault, decrypted only for a grant or a direct payment. Its mitigation is a second owner key registered at creation (D-6), not KMS.
+
+If custodial is genuinely acceptable, say so and this section gets rewritten to state it plainly in the pitch. It cannot be custodial in practice and self-custodial in the claim.
+
+**What KMS fixes, and what it does not.**
 
 - Removes the "private key in a config file or a database row" failure, which is the failure that actually loses funds.
-- Does **not** remove trust in the executor as an actor: a compromised backend can still ask KMS to sign, up to the cap. The chain caps and the pinned payout bound the damage, not the KMS.
+- Does **not** remove trust in the executor as an actor: a compromised backend can still ask KMS to sign agent payments, up to the cap. The chain caps and the pinned payout bound the damage, not the KMS.
 - The honest claim: **a stolen agent key cannot send funds anywhere except allowlisted payouts, up to the cap, before expiry.** That sentence goes in `THREAT_MODEL.md` and in the pitch.
 
 **Rotation and revocation.**
 
 - Rotating the agent key is a new grant signed by the owner. No contract upgrade.
 - Revoking clears the session; the old key then signs payloads the router rejects.
-- The KMS key policy allows only the executor role to call `Sign`, and only with `ML_DSA_SHAKE_256`.
 
 ### 3.7 Out of scope
 
