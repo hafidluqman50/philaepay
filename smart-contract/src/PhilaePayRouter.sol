@@ -2,13 +2,12 @@
 pragma solidity 0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {IERC20Permit} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Permit.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {EIP712} from "@openzeppelin/contracts/utils/cryptography/EIP712.sol";
-import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
-import {SignatureChecker} from "@openzeppelin/contracts/utils/cryptography/SignatureChecker.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {MerchantRegistry} from "./MerchantRegistry.sol";
+import {IMLDSAVerifier} from "./accounts/MLDSAVerifier.sol";
+import {IPhilaeAccount} from "./accounts/PhilaeAccount.sol";
 
 error ZeroAddress();
 error ZeroAgentId();
@@ -17,42 +16,49 @@ error ZeroDecisionHash();
 error EmptyCategoryMask();
 error InvalidSessionConfig();
 error TooManyMerchants(uint256 count, uint256 max);
-error SessionActive(address account, address key);
-error SessionInactive(address account, address key);
-error SessionExpired(address account, address key, uint64 expiresAt);
+error SessionActive(address account, bytes32 key);
+error SessionInactive(address account, bytes32 key);
+error SessionExpired(address account, bytes32 key, uint64 expiresAt);
 error SessionGrantExpired(uint64 deadline, uint256 nowTimestamp);
 error MerchantInactive(uint256 merchantId);
-error MerchantNotAllowed(address account, address key, uint256 merchantId);
+error MerchantNotAllowed(address account, bytes32 key, uint256 merchantId);
 error MerchantPayoutMismatch(uint256 merchantId, address to, address payout);
 error PinnedPayoutMismatch(uint256 merchantId, address to, address pinned);
 error MerchantCategoryNotAllowed(uint256 merchantId, uint8 category, uint32 mask);
-error CategoryNotAllowed(address account, address key, uint8 category, uint32 mask);
+error CategoryNotAllowed(address account, bytes32 key, uint8 category, uint32 mask);
 error AmountAboveSessionCap(uint256 amount, uint128 perPaymentCap);
 error DailyCapExceeded(uint128 spentToday, uint128 dailyCap, uint256 amount);
 error TotalCapExceeded(uint128 spentTotal, uint128 totalCap, uint256 amount);
-error NonceUsed(address signer, uint256 nonce);
+error NonceUsed(bytes32 signer, uint256 nonce);
 error SessionNonceUsed(address account, uint256 nonce);
 error PaymentExpired(uint64 deadline, uint256 nowTimestamp);
 error InvalidSessionSignature(address account);
-error NotAuthorizedSigner(address signer);
+error NotAuthorizedSigner(bytes32 signer);
 error InsufficientAllowance(uint256 available, uint256 required);
 error DigestMismatch(bytes32 provided, bytes32 expected);
+error NotAnAccount(address account);
 
+/// @notice Authorizes payments with ML-DSA-65 only. There is no ECDSA path.
+/// @dev The owner is the account contract, which verifies ML-DSA through ERC-1271.
+///      An agent is a separate ML-DSA key the account grants a capped, expiring
+///      session to, identified by `keccak256(publicKey)`. The owner signs the grant
+///      once; the agent signs every payment against it.
 contract PhilaePayRouter is EIP712, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
     uint256 private constant MAX_MERCHANTS = 10;
+    bytes4 private constant ERC1271_MAGIC = 0x1626ba7e;
 
     bytes32 private constant PAY_TYPEHASH = keccak256(
-        "Pay(address account,address signer,uint256 merchantId,address to,uint256 amount,uint8 category,bytes32 itemsHash,uint64 issuedAt,bytes32 receiptDigest,bytes32 decisionHash,uint256 nonce,uint64 deadline)"
+        "Pay(address account,bytes32 signer,uint256 merchantId,address to,uint256 amount,uint8 category,bytes32 itemsHash,uint64 issuedAt,bytes32 receiptDigest,bytes32 decisionHash,uint256 nonce,uint64 deadline)"
     );
 
     bytes32 private constant SESSION_GRANT_TYPEHASH = keccak256(
-        "SessionGrant(address account,address key,bytes32 agentId,uint128 perPaymentCap,uint128 dailyCap,uint128 totalCap,uint32 categoryMask,uint64 expiresAt,uint256 nonce,uint64 deadline,bytes32 merchantIdsHash)"
+        "SessionGrant(address account,bytes32 key,bytes32 agentId,uint128 perPaymentCap,uint128 dailyCap,uint128 totalCap,uint32 categoryMask,uint64 expiresAt,uint256 nonce,uint64 deadline,bytes32 merchantIdsHash)"
     );
 
     bytes32 private constant SESSION_REVOKE_TYPEHASH =
-        keccak256("SessionRevoke(address account,address key,uint256 nonce,uint64 deadline)");
+        keccak256("SessionRevoke(address account,bytes32 key,uint256 nonce,uint64 deadline)");
 
     bytes32 private constant RECEIPT_TYPEHASH = keccak256(
         "PhilaePay.Receipt.v1(uint256 chainId,address router,uint256 merchantId,address account,address to,uint256 amount,uint8 category,bytes32 itemsHash,uint64 issuedAt)"
@@ -73,7 +79,7 @@ contract PhilaePayRouter is EIP712, ReentrancyGuard {
     }
 
     struct SessionConfig {
-        address key;
+        bytes32 key;
         bytes32 agentId;
         uint128 perPaymentCap;
         uint128 dailyCap;
@@ -84,7 +90,7 @@ contract PhilaePayRouter is EIP712, ReentrancyGuard {
 
     struct Pay {
         address account;
-        address signer;
+        bytes32 signer;
         uint256 merchantId;
         address to;
         uint256 amount;
@@ -97,17 +103,9 @@ contract PhilaePayRouter is EIP712, ReentrancyGuard {
         uint64 deadline;
     }
 
-    struct Permit {
-        uint256 value;
-        uint256 deadline;
-        uint8 v;
-        bytes32 r;
-        bytes32 s;
-    }
-
     struct SessionGrant {
         address account;
-        address key;
+        bytes32 key;
         bytes32 agentId;
         uint128 perPaymentCap;
         uint128 dailyCap;
@@ -121,25 +119,26 @@ contract PhilaePayRouter is EIP712, ReentrancyGuard {
 
     struct SessionRevoke {
         address account;
-        address key;
+        bytes32 key;
         uint256 nonce;
         uint64 deadline;
     }
 
     IERC20 public immutable asset;
     MerchantRegistry public immutable registry;
+    IMLDSAVerifier public immutable verifier;
 
-    mapping(address account => mapping(address key => Session)) private _sessions;
-    mapping(address account => mapping(address key => mapping(uint256 merchantId => bool))) public
+    mapping(address account => mapping(bytes32 key => Session)) private _sessions;
+    mapping(address account => mapping(bytes32 key => mapping(uint256 merchantId => bool))) public
         sessionMerchant;
-    mapping(address account => mapping(address key => mapping(uint256 merchantId => address))) public
+    mapping(address account => mapping(bytes32 key => mapping(uint256 merchantId => address))) public
         sessionPayout;
-    mapping(address signer => mapping(uint256 nonce => bool)) public usedNonce;
+    mapping(bytes32 signer => mapping(uint256 nonce => bool)) public usedNonce;
     mapping(address account => mapping(uint256 nonce => bool)) public usedSessionNonce;
 
     event SessionSet(
         address indexed account,
-        address indexed key,
+        bytes32 indexed key,
         bytes32 indexed agentId,
         uint128 perPaymentCap,
         uint128 dailyCap,
@@ -147,10 +146,10 @@ contract PhilaePayRouter is EIP712, ReentrancyGuard {
         uint32 categoryMask,
         uint64 expiresAt
     );
-    event SessionRevoked(address indexed account, address indexed key);
+    event SessionRevoked(address indexed account, bytes32 indexed key);
     event ReceiptPaid(
         address indexed account,
-        address indexed signer,
+        bytes32 indexed signer,
         bytes32 indexed agentId,
         uint256 merchantId,
         address to,
@@ -160,18 +159,23 @@ contract PhilaePayRouter is EIP712, ReentrancyGuard {
         bytes32 decisionHash
     );
 
-    constructor(IERC20 asset_, MerchantRegistry registry_) EIP712("PhilaePay", "1") {
+    constructor(IERC20 asset_, MerchantRegistry registry_, IMLDSAVerifier verifier_)
+        EIP712("PhilaePay", "2")
+    {
         if (address(asset_) == address(0)) revert ZeroAddress();
         if (address(registry_) == address(0)) revert ZeroAddress();
+        if (address(verifier_) == address(0)) revert ZeroAddress();
 
         asset = asset_;
         registry = registry_;
+        verifier = verifier_;
     }
 
     // ─── Session ───
 
+    /// @notice Called by the account itself, through `PhilaeAccount.execute`.
     function setSession(
-        address key,
+        bytes32 key,
         bytes32 agentId,
         uint128 perPaymentCap,
         uint128 dailyCap,
@@ -195,6 +199,7 @@ contract PhilaePayRouter is EIP712, ReentrancyGuard {
         );
     }
 
+    /// @notice The owner grants an agent session with one ML-DSA signature.
     function setSessionBySig(
         SessionGrant calldata grant,
         uint256[] calldata merchantIds,
@@ -209,7 +214,7 @@ contract PhilaePayRouter is EIP712, ReentrancyGuard {
         if (grant.merchantIdsHash != expectedHash) revert DigestMismatch(grant.merchantIdsHash, expectedHash);
 
         bytes32 digest = _hashTypedDataV4(_sessionGrantHash(grant));
-        if (!SignatureChecker.isValidSignatureNow(grant.account, digest, signature)) {
+        if (!_isValidAccountSignature(grant.account, digest, signature)) {
             revert InvalidSessionSignature(grant.account);
         }
 
@@ -230,7 +235,7 @@ contract PhilaePayRouter is EIP712, ReentrancyGuard {
         );
     }
 
-    function revokeSession(address key) external {
+    function revokeSession(bytes32 key) external {
         _revokeSession(msg.sender, key);
     }
 
@@ -243,7 +248,7 @@ contract PhilaePayRouter is EIP712, ReentrancyGuard {
         }
 
         bytes32 digest = _hashTypedDataV4(_sessionRevokeHash(revoke));
-        if (!SignatureChecker.isValidSignatureNow(revoke.account, digest, signature)) {
+        if (!_isValidAccountSignature(revoke.account, digest, signature)) {
             revert InvalidSessionSignature(revoke.account);
         }
 
@@ -252,28 +257,17 @@ contract PhilaePayRouter is EIP712, ReentrancyGuard {
         _revokeSession(revoke.account, revoke.key);
     }
 
-    function sessions(address account, address key) external view returns (Session memory) {
+    function sessions(address account, bytes32 key) external view returns (Session memory) {
         return _sessions[account][key];
     }
 
-    function sessionMerchants(address account, address key) external view returns (uint256[] memory) {
+    function sessionMerchants(address account, bytes32 key) external view returns (uint256[] memory) {
         return _sessions[account][key].merchantIds;
     }
 
     // ─── Payment ───
 
     function pay(Pay calldata payment, bytes calldata signature) external nonReentrant {
-        _pay(payment, signature);
-    }
-
-    function payWithPermit(Pay calldata payment, bytes calldata signature, Permit calldata permit)
-        external
-        nonReentrant
-    {
-        try IERC20Permit(address(asset)).permit(
-            payment.account, address(this), permit.value, permit.deadline, permit.v, permit.r, permit.s
-        ) {} catch {}
-
         _pay(payment, signature);
     }
 
@@ -311,7 +305,7 @@ contract PhilaePayRouter is EIP712, ReentrancyGuard {
     function _setSession(address account, SessionConfig memory config, uint256[] calldata merchantIds)
         internal
     {
-        if (config.key == address(0)) revert ZeroAddress();
+        if (config.key == bytes32(0)) revert ZeroAddress();
         if (config.agentId == bytes32(0)) revert ZeroAgentId();
         if (config.perPaymentCap == 0 || config.dailyCap == 0 || config.totalCap == 0) {
             revert InvalidSessionConfig();
@@ -358,7 +352,7 @@ contract PhilaePayRouter is EIP712, ReentrancyGuard {
         );
     }
 
-    function _clearMerchantAllowlist(address account, address key, Session storage session) internal {
+    function _clearMerchantAllowlist(address account, bytes32 key, Session storage session) internal {
         for (uint256 i; i < session.merchantIds.length; i++) {
             uint256 merchantId = session.merchantIds[i];
             delete sessionMerchant[account][key][merchantId];
@@ -369,7 +363,7 @@ contract PhilaePayRouter is EIP712, ReentrancyGuard {
 
     function _applyMerchantAllowlist(
         address account,
-        address key,
+        bytes32 key,
         Session storage session,
         uint256[] calldata merchantIds
     ) internal {
@@ -384,7 +378,7 @@ contract PhilaePayRouter is EIP712, ReentrancyGuard {
         }
     }
 
-    function _revokeSession(address account, address key) internal {
+    function _revokeSession(address account, bytes32 key) internal {
         Session storage session = _sessions[account][key];
         if (!session.active) revert SessionInactive(account, key);
 
@@ -394,19 +388,20 @@ contract PhilaePayRouter is EIP712, ReentrancyGuard {
     }
 
     function _pay(Pay calldata payment, bytes calldata signature) internal {
+        if (payment.account.code.length == 0) revert NotAnAccount(payment.account);
         if (uint256(payment.deadline) < block.timestamp) {
             revert PaymentExpired(payment.deadline, block.timestamp);
         }
         if (usedNonce[payment.signer][payment.nonce]) revert NonceUsed(payment.signer, payment.nonce);
 
         bytes32 digest = _hashTypedDataV4(_payHash(payment));
-        bool isSession = payment.signer != payment.account;
+        bool isSession = payment.signer != IPhilaeAccount(payment.account).PK_HASH();
         Session storage session = _sessions[payment.account][payment.signer];
 
         if (isSession) {
             _requireSessionAuthorized(payment, session, digest, signature);
             _requireSessionPolicy(payment, session);
-        } else if (!SignatureChecker.isValidSignatureNow(payment.account, digest, signature)) {
+        } else if (!_isValidAccountSignature(payment.account, digest, signature)) {
             revert NotAuthorizedSigner(payment.signer);
         }
 
@@ -471,7 +466,9 @@ contract PhilaePayRouter is EIP712, ReentrancyGuard {
         if (uint256(session.expiresAt) < block.timestamp) {
             revert SessionExpired(payment.account, payment.signer, session.expiresAt);
         }
-        if (ECDSA.recover(digest, signature) != payment.signer) revert NotAuthorizedSigner(payment.signer);
+        if (!_isValidMLDSASignature(payment.signer, digest, signature)) {
+            revert NotAuthorizedSigner(payment.signer);
+        }
     }
 
     function _requireSessionPolicy(Pay calldata payment, Session storage session) internal view {
@@ -520,6 +517,34 @@ contract PhilaePayRouter is EIP712, ReentrancyGuard {
         if ((merchant.categoryMask & (uint32(1) << payment.category)) == 0) {
             revert MerchantCategoryNotAllowed(payment.merchantId, payment.category, merchant.categoryMask);
         }
+    }
+
+    /// @dev ERC-1271 over the account contract, which verifies ML-DSA itself.
+    ///      No ECDSA fallback: an account without code does not reach here.
+    function _isValidAccountSignature(address account, bytes32 digest, bytes calldata signature)
+        internal
+        view
+        returns (bool)
+    {
+        if (account.code.length == 0) return false;
+
+        try IPhilaeAccount(account).isValidSignature(digest, signature) returns (bytes4 result) {
+            return result == ERC1271_MAGIC;
+        } catch {
+            return false;
+        }
+    }
+
+    /// @dev `signature` is abi.encode(bytes publicKey, bytes mlDsaSignature).
+    function _isValidMLDSASignature(bytes32 key, bytes32 digest, bytes calldata signature)
+        internal
+        view
+        returns (bool)
+    {
+        (bytes memory publicKey, bytes memory mlDsaSignature) = abi.decode(signature, (bytes, bytes));
+        if (keccak256(publicKey) != key) return false;
+
+        return verifier.verify(publicKey, digest, mlDsaSignature);
     }
 
     function _payHash(Pay calldata payment) internal pure returns (bytes32) {

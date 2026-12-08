@@ -8,6 +8,12 @@ interface IMLDSAVerifier {
         returns (bool);
 }
 
+interface IPhilaeAccount {
+    function PK_HASH() external view returns (bytes32);
+
+    function isValidSignature(bytes32 hash, bytes calldata signature) external view returns (bytes4);
+}
+
 /// @notice Smart account owned by an ML-DSA-65 public key. No ECDSA anywhere.
 /// @dev Two entry points:
 ///      - `isValidSignature` (ERC-1271) so the router accepts an owner payment signed
