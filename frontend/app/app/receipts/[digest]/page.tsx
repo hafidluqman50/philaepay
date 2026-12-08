@@ -60,15 +60,15 @@ export default function ReceiptPage() {
                         <span className="text-[16px] font-[400] text-muted"> tUSD8</span>
                     </div>
 
-                    {isTransfer && data ? (
+                    {data ? (
                         <div className="rounded-card bg-surface px-16 py-4 text-[13px]">
                             <div className="flex items-center justify-between gap-12 py-14">
                                 <span className="text-muted">From</span>
-                                <span className="font-mono">{shortAddress(data.account)}</span>
+                                <span className="font-mono" title={data.account}>{shortAddress(data.account)}</span>
                             </div>
                             <div className="flex items-center justify-between gap-12 py-14">
                                 <span className="text-muted">To</span>
-                                <span className="font-mono">{shortAddress(data.to)}</span>
+                                <span className="font-mono" title={data.to}>{shortAddress(data.to)}</span>
                             </div>
                             <div className="flex items-center justify-between gap-12 py-14">
                                 <span className="text-muted">Time</span>
@@ -76,19 +76,17 @@ export default function ReceiptPage() {
                             </div>
                             <div className="flex items-center justify-between gap-12 py-14">
                                 <span className="text-muted">Transaction</span>
-                                <span className="font-mono">{shortAddress(data.txHash)}</span>
+                                <a
+                                    className="font-mono text-red-text underline"
+                                    href={`https://explorer-test.qday.info/tx/${data.txHash}`}
+                                    rel="noreferrer"
+                                    target="_blank"
+                                    title={data.txHash}
+                                >
+                                    {shortAddress(data.txHash)} ↗
+                                </a>
                             </div>
                         </div>
-                    ) : null}
-
-                    {!isTransfer ? (
-                    <div className="rounded-card bg-surface px-16 py-4">
-                        <div className="flex items-center justify-between gap-12 py-14">
-                            <span>Signed total for {data ? merchant : '—'}</span>
-                            <span>{data ? formatAmount(data.amount, 3) : '—'}</span>
-                        </div>
-                    </div>
-
                     ) : null}
 
                     <div className="flex flex-col gap-8 rounded-card bg-surface p-16 shadow-[inset_3px_0_0_#03904a]">
@@ -105,13 +103,9 @@ export default function ReceiptPage() {
                                 : 'Signed by the merchant with ML-DSA-65, checked against the key registered when you paid, bound to this transfer on Aevum.'}
                         </div>
                         <div className="grid grid-cols-[auto_1fr] gap-x-12 gap-y-4 text-[12px] text-muted">
-                            <span>Digest</span>
+                            <span>Receipt id</span>
                             <span className="truncate font-mono text-white" title={data?.digest}>
                                 {data ? shortAddress(data.digest) : '—'}
-                            </span>
-                            <span>Merchant key</span>
-                            <span className="truncate font-mono text-white" title={data?.signer}>
-                                {data ? shortAddress(data.signer) : '—'}
                             </span>
                         </div>
                     </div>

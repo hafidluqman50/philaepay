@@ -25,14 +25,3 @@ type Receipt struct {
 }
 
 func (Receipt) TableName() string { return "receipts" }
-
-type ReceiptItem struct {
-	ID         uint   `gorm:"primaryKey"`
-	Digest     string `gorm:"column:digest;index"`
-	Name       string `gorm:"column:name"`
-	Quantity   string `gorm:"column:quantity"`
-	UnitAmount uint64 `gorm:"column:unit_amount"`
-	LineAmount uint64 `gorm:"column:line_amount"`
-}
-
-func (ReceiptItem) TableName() string { return "receipt_items" }

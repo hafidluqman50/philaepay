@@ -11,7 +11,6 @@ func Migrate(db *gorm.DB) error {
 		&model.User{},
 		&model.Transfer{},
 		&model.Receipt{},
-		&model.ReceiptItem{},
 		&model.AddressLabel{},
 		&model.Bill{},
 		&model.Decision{},
