@@ -16,6 +16,7 @@ type Account = {
     label: string;
     address: string;
     index: number;
+    created: boolean;
 };
 
 export function AccountSwitcher({
@@ -36,6 +37,7 @@ export function AccountSwitcher({
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
     const [accounts, setAccounts] = useState<Account[]>([]);
+    const [nextIndex, setNextIndex] = useState<number | null>(null);
 
     const loadAccounts = async (secret: string) => {
         const vault = await openVault(secret);
@@ -47,12 +49,22 @@ export function AccountSwitcher({
         setWords(vault.words);
         setVaultPassword(secret);
 
-        const next: Account[] = [];
-        for (let index = 0; index < 5; index += 1) {
-            const wallet = await walletFromWords(vault.words, index);
-            next.push({ label: `Account ${index + 1}`, address: wallet.address, index });
-        }
-        setAccounts(next);
+        // Only accounts that actually exist on chain are listed. The rest are
+        // just derivable addresses, and showing them as if they were accounts was
+        // confusing: five rows appeared for a wallet that had one.
+        const candidates = await Promise.all(
+            Array.from({ length: 5 }, async (_, index) => {
+                const wallet = await walletFromWords(vault.words, index);
+                const created = await isDeployed(wallet.address);
+                return { label: `Account ${index + 1}`, address: wallet.address, index, created };
+            }),
+        );
+
+        setAccounts(candidates.filter((account) => account.created));
+        // the next derivable index is offered explicitly instead of being shown
+        // as if the account already existed
+        const free = candidates.find((account) => !account.created);
+        setNextIndex(free ? free.index : null);
     };
 
     useEffect(() => {
@@ -72,6 +84,37 @@ export function AccountSwitcher({
         }
         setError('');
         await loadAccounts(password);
+    };
+
+    const createAccount = async () => {
+        if (!words || busy || nextIndex === null) {
+            return;
+        }
+
+        setBusy(true);
+        setError('');
+        try {
+            const index = nextIndex;
+            const wallet = await walletFromWords(words, index);
+            const timestamp = Math.floor(Date.now() / 1000);
+            await deployAccount({
+                account: wallet.address,
+                pkHash: wallet.pkHash,
+                salt: wallet.salt,
+                timestamp,
+                signature: signMessage(
+                    { publicKey: wallet.key.publicKey, secretKey: wallet.key.secretKey },
+                    deployMessage(wallet.pkHash, wallet.salt, timestamp),
+                ),
+                publicKey: wallet.publicKey,
+            });
+            await loadAccounts(vaultPassword);
+            setError(`Account ${index + 1} created. Open it once it appears.`);
+        } catch (reason) {
+            setError(reason instanceof Error ? reason.message : 'Could not create the account');
+        } finally {
+            setBusy(false);
+        }
     };
 
     const choose = async (account: Account) => {
@@ -168,6 +211,20 @@ export function AccountSwitcher({
                                 <span className="font-mono text-[12px] text-muted">{shortAddress(account.address)}</span>
                             </button>
                         ))}
+                        {nextIndex !== null ? (
+                            <button
+                                className="flex items-center justify-between rounded-card bg-canvas px-14 py-12 text-left ring-1 ring-inset ring-outline"
+                                disabled={busy}
+                                onClick={createAccount}
+                                type="button"
+                            >
+                                <span>
+                                    <span className="block font-[600] text-[14px]">Create Account {nextIndex + 1}</span>
+                                    <span className="mt-2 block text-[12px] text-muted">Does not exist yet</span>
+                                </span>
+                                <span className="text-[18px] text-muted">+</span>
+                            </button>
+                        ) : null}
                         {error ? <div className="text-[13px] text-red-text">{error}</div> : null}
                     </div>
                 )}
