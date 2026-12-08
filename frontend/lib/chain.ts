@@ -1,6 +1,5 @@
 import { createPublicClient, encodeFunctionData, http, keccak256, toBytes, type Address, type Hex } from 'viem';
-import { getWalletSession, setWalletSession } from './wallet';
-import { openVault } from './vault';
+import { getWalletSession } from './wallet';
 import { hexToBytes, signDigest } from './mldsa';
 import { accountExecute } from './api';
 
@@ -102,18 +101,10 @@ export type RelayPayment = {
     signature: string;
 };
 
-export async function signMerchantPayment(payment: MerchantPayment, password?: string): Promise<RelayPayment> {
-    let session = getWalletSession();
-    if (!session && password) {
-        const vault = await openVault(password);
-        if (!vault) {
-            throw new Error('Wrong device password.');
-        }
-        session = { secretKey: vault.secretKey, publicKey: vault.publicKey, pkHash: vault.pkHash, address: vault.address };
-        setWalletSession(session);
-    }
+export async function signMerchantPayment(payment: MerchantPayment): Promise<RelayPayment> {
+    const session = getWalletSession();
     if (!session) {
-        throw new Error('Enter your device password to unlock this wallet.');
+        throw new Error('Unlock the wallet first.');
     }
 
     // The router pulls funds with transferFrom, so the account must approve it

@@ -156,8 +156,8 @@ export function useDeployAccount() {
 export function useSendSelfPayment() {
     const queryClient = useQueryClient();
     return useMutation({
-        mutationFn: async (payment: { merchantId: number; to: string; amount: number; category: number; password?: string }) => {
-            const signed = await signMerchantPayment(payment, payment.password);
+        mutationFn: async (payment: { merchantId: number; to: string; amount: number; category: number }) => {
+            const signed = await signMerchantPayment(payment);
             return relayPayment(signed);
         },
         onSuccess: (receipt: Receipt) => {
