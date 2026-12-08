@@ -4,9 +4,12 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"math/big"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ethereum/go-ethereum/common"
 
 	"philaepay/backend/src/model"
 	"philaepay/backend/src/repository"
@@ -28,6 +31,10 @@ type Indexer struct {
 	// millions of blocks is not a background task; starting near the head is.
 	MaxBackfill uint64
 	Interval    time.Duration
+	// ChainID and Token identify the chain and asset so a transfer receipt id can
+	// be recomputed by anyone from the transaction.
+	ChainID *big.Int
+	Token   string
 }
 
 // The node caps eth_getLogs at 1000 blocks, so catching up one chunk per tick
@@ -50,6 +57,8 @@ func (indexer *Indexer) Run(ctx context.Context) {
 			next = start
 		}
 	}
+
+	indexer.backfillReceipts(ctx)
 
 	for {
 		head, err := indexer.Chain.BlockNumber(ctx)
@@ -266,10 +275,108 @@ func (indexer *Indexer) store(ctx context.Context, known map[string]uint, events
 			if err := indexer.linkReceipt(ctx, inserted.ID, event); err != nil {
 				return err
 			}
+			if err := indexer.ensureTransferReceipt(ctx, userID, inserted.ID, event); err != nil {
+				return err
+			}
 		}
 	}
 
 	return nil
+}
+
+// backfillReceipts gives receipts to transfers that were indexed before plain
+// transfers had one. Everything needed is already in the row.
+func (indexer *Indexer) backfillReceipts(ctx context.Context) {
+	if indexer.ChainID == nil || indexer.Token == "" {
+		return
+	}
+
+	for {
+		transfers, err := indexer.Transfers.ListMissingReceipt(ctx, 500)
+		if err != nil {
+			log.Printf("indexer: backfill list: %v", err)
+
+			return
+		}
+		if len(transfers) == 0 {
+			return
+		}
+
+		for _, transfer := range transfers {
+			event := external.TransferEvent{
+				TxHash:      transfer.TxHash,
+				LogIndex:    transfer.LogIndex,
+				BlockNumber: transfer.BlockNumber,
+				BlockTime:   transfer.BlockTime,
+				From:        transfer.From,
+				To:          transfer.To,
+				Amount:      transfer.Amount,
+			}
+			if err := indexer.ensureTransferReceipt(ctx, transfer.UserID, transfer.ID, event); err != nil {
+				log.Printf("indexer: backfill %s: %v", transfer.TxHash, err)
+			}
+		}
+
+		if len(transfers) < 500 {
+			return
+		}
+	}
+}
+
+// ensureTransferReceipt gives a plain transfer the same proof a merchant payment
+// gets: from, to, amount, time and the transaction, identified by a digest that
+// is derived from the transfer itself. Merchant payments already carry a
+// ReceiptPaid receipt, so those are left alone.
+func (indexer *Indexer) ensureTransferReceipt(
+	ctx context.Context,
+	userID uint,
+	transferID uint,
+	event external.TransferEvent,
+) error {
+	stored, found, err := indexer.Transfers.FindMatch(ctx, event.TxHash, event.From, event.To, event.Amount)
+	if err != nil {
+		return err
+	}
+	if found && stored.ReceiptDigest != nil {
+		return nil
+	}
+	if indexer.ChainID == nil || indexer.Token == "" {
+		return nil
+	}
+
+	digest, digestErr := external.TransferReceiptDigest(
+		indexer.ChainID,
+		common.HexToAddress(indexer.Token),
+		common.HexToAddress(event.From),
+		common.HexToAddress(event.To),
+		new(big.Int).SetUint64(event.Amount),
+		event.BlockNumber,
+		uint32(event.LogIndex),
+	)
+	if digestErr != nil {
+		return digestErr
+	}
+
+	receipt := model.Receipt{
+		Digest:      digest.Hex(),
+		UserID:      userID,
+		TxHash:      event.TxHash,
+		BlockNumber: event.BlockNumber,
+		LogIndex:    event.LogIndex,
+		BlockTime:   event.BlockTime,
+		Account:     event.From,
+		Signer:      event.From,
+		To:          event.To,
+		Amount:      event.Amount,
+		IssuedAt:    event.BlockTime,
+		Status:      "verified",
+		Kind:        "transfer",
+	}
+	if err := indexer.Receipts.InsertIgnore(ctx, receipt); err != nil {
+		return err
+	}
+
+	return indexer.Transfers.SetReceipt(ctx, transferID, receipt.Digest)
 }
 
 func (indexer *Indexer) linkReceipt(ctx context.Context, transferID uint, event external.TransferEvent) error {

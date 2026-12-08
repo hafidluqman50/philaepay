@@ -27,6 +27,7 @@ export default function ReceiptPage() {
     }
 
     const data = receipt.data;
+    const isTransfer = data?.kind === 'transfer';
 
     return (
         <Screen>
@@ -43,9 +44,15 @@ export default function ReceiptPage() {
 
                 <div className="stg flex flex-col gap-14">
                     <div>
-                        <div className="font-[600] text-[12px] uppercase tracking-[.6px] text-red">Merchant receipt</div>
-                        <h1 className="mt-8 font-[300] text-[30px] leading-[36px] tracking-[-.3px]">{data ? merchant : '—'}</h1>
-                        <div className="mt-4 text-[13px] text-muted">{data ? `${formatDateTime(data.blockTime)} · paid by you` : '—'}</div>
+                        <div className="font-[600] text-[12px] uppercase tracking-[.6px] text-red">
+                            {isTransfer ? 'Transfer receipt' : 'Merchant receipt'}
+                        </div>
+                        <h1 className="mt-8 font-[300] text-[30px] leading-[36px] tracking-[-.3px]">
+                            {data ? (isTransfer ? shortAddress(data.to) : merchant) : '—'}
+                        </h1>
+                        <div className="mt-4 text-[13px] text-muted">
+                            {data ? `${formatDateTime(data.blockTime)} · ${isTransfer ? 'sent by you' : 'paid by you'}` : '—'}
+                        </div>
                     </div>
 
                     <div className="font-[300] text-[52px] leading-[1.1]">
@@ -53,6 +60,28 @@ export default function ReceiptPage() {
                         <span className="text-[16px] font-[400] text-muted"> tUSD8</span>
                     </div>
 
+                    {isTransfer && data ? (
+                        <div className="rounded-card bg-surface px-16 py-4 text-[13px]">
+                            <div className="flex items-center justify-between gap-12 py-14">
+                                <span className="text-muted">From</span>
+                                <span className="font-mono">{shortAddress(data.account)}</span>
+                            </div>
+                            <div className="flex items-center justify-between gap-12 py-14">
+                                <span className="text-muted">To</span>
+                                <span className="font-mono">{shortAddress(data.to)}</span>
+                            </div>
+                            <div className="flex items-center justify-between gap-12 py-14">
+                                <span className="text-muted">Time</span>
+                                <span>{formatDateTime(data.blockTime)}</span>
+                            </div>
+                            <div className="flex items-center justify-between gap-12 py-14">
+                                <span className="text-muted">Transaction</span>
+                                <span className="font-mono">{shortAddress(data.txHash)}</span>
+                            </div>
+                        </div>
+                    ) : null}
+
+                    {!isTransfer ? (
                     <div className="rounded-card bg-surface px-16 py-4">
                         <div className="flex items-center justify-between gap-12 py-14">
                             <span>Signed total for {data ? merchant : '—'}</span>
@@ -60,16 +89,20 @@ export default function ReceiptPage() {
                         </div>
                     </div>
 
+                    ) : null}
+
                     <div className="flex flex-col gap-8 rounded-card bg-surface p-16 shadow-[inset_3px_0_0_#03904a]">
                         <div className="flex items-center justify-between gap-12">
                             <span className="flex items-center gap-8 font-[600] text-[16px]">
                                 <span className="pop flex h-[20px] w-[20px] items-center justify-center rounded-pill bg-green text-[12px]">✓</span>
-                                Verified receipt
+                                {isTransfer ? 'Confirmed on chain' : 'Verified receipt'}
                             </span>
-                            <Tag tone="verified">Post-quantum</Tag>
+                            <Tag tone="verified">{isTransfer ? 'Transfer' : 'Post-quantum'}</Tag>
                         </div>
                         <div className="text-[14px] leading-[1.45] text-soft">
-                            Signed by the merchant with ML-DSA-65, checked against the key registered when you paid, bound to this transfer on Aevum.
+                            {isTransfer
+                                ? 'The account signed this transfer with ML-DSA-65 and the transfer is recorded in that transaction on Aevum.'
+                                : 'Signed by the merchant with ML-DSA-65, checked against the key registered when you paid, bound to this transfer on Aevum.'}
                         </div>
                         <div className="grid grid-cols-[auto_1fr] gap-x-12 gap-y-4 text-[12px] text-muted">
                             <span>Digest</span>

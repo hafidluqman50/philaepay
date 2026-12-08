@@ -707,6 +707,33 @@ type payCall struct {
 	Deadline      uint64         `abi:"deadline"`
 }
 
+// TransferReceiptDigest is the receipt id for a plain token transfer. It is a
+// hash of the transfer itself, so anybody can recompute it from the transaction
+// and check that the receipt was not invented.
+func TransferReceiptDigest(
+	chainID *big.Int,
+	token common.Address,
+	from common.Address,
+	to common.Address,
+	amount *big.Int,
+	blockNumber uint64,
+	logIndex uint32,
+) (common.Hash, error) {
+	typehash := crypto.Keccak256Hash([]byte("PhilaePay.Transfer.v1(uint256 chainId,address token,address from,address to,uint256 amount,uint64 blockNumber,uint32 logIndex)"))
+	args := abi.Arguments{
+		{Type: typeOf("bytes32")}, {Type: typeOf("uint256")}, {Type: typeOf("address")},
+		{Type: typeOf("address")}, {Type: typeOf("address")}, {Type: typeOf("uint256")},
+		{Type: typeOf("uint64")}, {Type: typeOf("uint32")},
+	}
+
+	packed, err := args.Pack(typehash, chainID, token, from, to, amount, blockNumber, logIndex)
+	if err != nil {
+		return common.Hash{}, err
+	}
+
+	return crypto.Keccak256Hash(packed), nil
+}
+
 func receiptDigest(
 	chainID *big.Int,
 	router common.Address,

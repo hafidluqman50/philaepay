@@ -67,3 +67,17 @@ func (repository *TransferRepository) UpdateChainPosition(ctx context.Context, i
 func (repository *TransferRepository) SetReceipt(ctx context.Context, id uint, digest string) error {
 	return repository.DB.WithContext(ctx).Model(&model.Transfer{}).Where("id = ? AND receipt_digest IS NULL", id).Update("receipt_digest", digest).Error
 }
+
+// ListMissingReceipt returns indexed transfers that were never given a receipt.
+// The app-written placeholder rows have block_number 0, so they are skipped.
+func (repository *TransferRepository) ListMissingReceipt(ctx context.Context, limit int) ([]model.Transfer, error) {
+	var transfers []model.Transfer
+
+	err := repository.DB.WithContext(ctx).
+		Where("receipt_digest IS NULL AND block_number > 0").
+		Order("block_number asc, log_index asc").
+		Limit(limit).
+		Find(&transfers).Error
+
+	return transfers, err
+}

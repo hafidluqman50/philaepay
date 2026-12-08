@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"context"
 	"fmt"
+	"math/big"
 	"net/http"
 	"os"
 
@@ -54,6 +55,7 @@ func Run() {
 			Receipts: registry.Receipts, State: registry.Indexer,
 			StartBlock: cfg.IndexerStartBlock, Chunk: cfg.IndexerChunk, MaxBackfill: cfg.IndexerMaxBackfill,
 			Interval: cfg.IndexerInterval,
+			ChainID:  big.NewInt(44005), Token: cfg.TUSD8Address,
 		}
 		go worker.Run(context.Background())
 	}

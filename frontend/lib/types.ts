@@ -81,6 +81,7 @@ export type Receipt = {
     category: number;
     issuedAt: string;
     status: 'verified' | 'unverified' | 'invalid';
+    kind?: 'payment' | 'transfer';
 };
 
 export type Intent = {
