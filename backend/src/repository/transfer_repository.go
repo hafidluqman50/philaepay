@@ -28,7 +28,7 @@ func (repository *TransferRepository) ListByAccount(ctx context.Context, address
 func (repository *TransferRepository) ListBetween(ctx context.Context, address string, start time.Time, end time.Time) ([]model.Transfer, error) {
 	var transfers []model.Transfer
 	err := repository.DB.WithContext(ctx).
-		Where("(from_address = ? OR to_address = ?) AND block_time >= ? AND block_time < ?", address, address, start, end).
+		Where("(lower(from_address) = lower(?) OR lower(to_address) = lower(?)) AND block_time >= ? AND block_time < ?", address, address, start, end).
 		Order("block_time asc, log_index asc").
 		Find(&transfers).Error
 	return transfers, err

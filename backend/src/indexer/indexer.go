@@ -2,8 +2,10 @@ package indexer
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"strings"
+	"sync"
 	"time"
 
 	"philaepay/backend/src/model"
@@ -21,13 +23,32 @@ type Indexer struct {
 	State      *repository.IndexerRepository
 	StartBlock uint64
 	Chunk      uint64
-	Interval   time.Duration
+	// MaxBackfill bounds how far behind the cursor may be. The node caps each
+	// log query at 1000 blocks and every event costs a round trip, so replaying
+	// millions of blocks is not a background task; starting near the head is.
+	MaxBackfill uint64
+	Interval    time.Duration
 }
+
+// The node caps eth_getLogs at 1000 blocks, so catching up one chunk per tick
+// can never close a gap of millions of blocks. Chunks are scanned concurrently
+// and the cursor only advances after a whole batch succeeded, keeping it
+// monotonic without skipping ranges.
+const indexerParallelism = 8
 
 func (indexer *Indexer) Run(ctx context.Context) {
 	next := indexer.StartBlock
 	if last, found, err := indexer.State.Get(ctx, stateName); err == nil && found {
 		next = last + 1
+	}
+
+	if head, err := indexer.Chain.BlockNumber(ctx); err == nil && indexer.MaxBackfill > 0 {
+		if head > next && head-next > indexer.MaxBackfill {
+			start := head - indexer.MaxBackfill
+			log.Printf("indexer: cursor %d is %d blocks behind head %d, resuming at %d (INDEXER_MAX_BACKFILL=%d)",
+				next, head-next, head, start, indexer.MaxBackfill)
+			next = start
+		}
 	}
 
 	for {
@@ -47,54 +68,98 @@ func (indexer *Indexer) Run(ctx context.Context) {
 			continue
 		}
 
-		until := next + indexer.Chunk - 1
-		if until > head {
-			until = head
+		batchEnd := next + indexer.Chunk*indexerParallelism - 1
+		if batchEnd > head {
+			batchEnd = head
 		}
 
-		receipts, err := indexer.Chain.ReceiptEvents(ctx, next, until)
-		if err != nil {
-			log.Printf("indexer: receipt logs %d-%d: %v", next, until, err)
-			if !wait(ctx, indexer.Interval) {
-				return
-			}
-			continue
-		}
-		if err := indexer.StoreReceipts(ctx, receipts); err != nil {
-			log.Printf("indexer: store receipts %d-%d: %v", next, until, err)
+		if err := indexer.scan(ctx, next, batchEnd); err != nil {
+			log.Printf("indexer: scan %d-%d: %v", next, batchEnd, err)
 			if !wait(ctx, indexer.Interval) {
 				return
 			}
 			continue
 		}
 
-		events, err := indexer.Chain.TransferEvents(ctx, next, until)
-		if err != nil {
-			log.Printf("indexer: logs %d-%d: %v", next, until, err)
+		if err := indexer.State.Save(ctx, stateName, batchEnd); err != nil {
+			log.Printf("indexer: save state %d: %v", batchEnd, err)
 			if !wait(ctx, indexer.Interval) {
 				return
 			}
 			continue
 		}
 
-		if err := indexer.Store(ctx, events); err != nil {
-			log.Printf("indexer: store %d-%d: %v", next, until, err)
-			if !wait(ctx, indexer.Interval) {
-				return
-			}
-			continue
-		}
-
-		if err := indexer.State.Save(ctx, stateName, until); err != nil {
-			log.Printf("indexer: save state %d: %v", until, err)
-			if !wait(ctx, indexer.Interval) {
-				return
-			}
-			continue
-		}
-
-		next = until + 1
+		next = batchEnd + 1
 	}
+}
+
+func (indexer *Indexer) scan(ctx context.Context, from uint64, to uint64) error {
+	users, err := indexer.Users.List(ctx)
+	if err != nil {
+		return err
+	}
+
+	known := make(map[string]uint, len(users))
+	for _, user := range users {
+		if user.Address != "" {
+			known[lower(user.Address)] = user.ID
+		}
+	}
+
+	chunk := indexer.Chunk
+	if chunk == 0 {
+		chunk = 1000
+	}
+
+	slots := make(chan [2]uint64)
+	errs := make(chan error, indexerParallelism)
+
+	var group sync.WaitGroup
+	for worker := 0; worker < indexerParallelism; worker++ {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			for slot := range slots {
+				if err := indexer.scanRange(ctx, known, slot[0], slot[1]); err != nil {
+					errs <- err
+					return
+				}
+			}
+		}()
+	}
+
+	for start := from; start <= to; start += chunk {
+		end := start + chunk - 1
+		if end > to {
+			end = to
+		}
+		slots <- [2]uint64{start, end}
+	}
+	close(slots)
+	group.Wait()
+	close(errs)
+
+	return <-errs
+}
+
+func (indexer *Indexer) scanRange(ctx context.Context, known map[string]uint, from uint64, to uint64) error {
+	receipts, err := indexer.Chain.ReceiptEvents(ctx, from, to)
+	if err != nil {
+		return fmt.Errorf("receipt logs %d-%d: %w", from, to, err)
+	}
+	if err := indexer.storeReceipts(ctx, known, receipts); err != nil {
+		return fmt.Errorf("store receipts %d-%d: %w", from, to, err)
+	}
+
+	events, err := indexer.Chain.TransferEvents(ctx, from, to)
+	if err != nil {
+		return fmt.Errorf("logs %d-%d: %w", from, to, err)
+	}
+	if err := indexer.store(ctx, known, events); err != nil {
+		return fmt.Errorf("store %d-%d: %w", from, to, err)
+	}
+
+	return nil
 }
 
 func (indexer *Indexer) StoreReceipts(ctx context.Context, events []external.ReceiptEvent) error {
@@ -109,6 +174,10 @@ func (indexer *Indexer) StoreReceipts(ctx context.Context, events []external.Rec
 		}
 	}
 
+	return indexer.storeReceipts(ctx, known, events)
+}
+
+func (indexer *Indexer) storeReceipts(ctx context.Context, known map[string]uint, events []external.ReceiptEvent) error {
 	for _, event := range events {
 		receipt := model.Receipt{
 			Digest:       event.Digest,
@@ -148,6 +217,10 @@ func (indexer *Indexer) Store(ctx context.Context, events []external.TransferEve
 		}
 	}
 
+	return indexer.store(ctx, known, events)
+}
+
+func (indexer *Indexer) store(ctx context.Context, known map[string]uint, events []external.TransferEvent) error {
 	for _, event := range events {
 		userID := known[lower(event.From)]
 		if userID == 0 {

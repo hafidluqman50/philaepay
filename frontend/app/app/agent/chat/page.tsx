@@ -9,10 +9,10 @@ import { Screen } from '@/components/Screen';
 import { Toast } from '@/components/Overlay';
 import { useAuthGuard } from '@/hooks/useAuth';
 import { useActivity, useBills, useCreateDecision, useFindings, usePayees, useRunAnalyzer, useSession, useStatement } from '@/hooks/queries';
-import { DEMO_MONTH, DEMO_NOW, formatAmount, relativeDays } from '@/lib/format';
+import { currentMonth, DEMO_NOW, formatAmount, relativeDays } from '@/lib/format';
 import type { ActivityItem, Bill, Receipt, Session, Statement } from '@/lib/types';
 
-const MONTH = DEMO_MONTH;
+const MONTH = currentMonth();
 
 type Check = { k: string; v: string };
 

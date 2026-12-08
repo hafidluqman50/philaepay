@@ -7,10 +7,10 @@ import { Screen } from '@/components/Screen';
 import { Sheet, Toast } from '@/components/Overlay';
 import { useAuthGuard } from '@/hooks/useAuth';
 import { useBills, useSession, useStatement } from '@/hooks/queries';
-import { DEMO_MONTH, DEMO_NOW, formatAmount, relativeDays } from '@/lib/format';
+import { currentMonth, DEMO_NOW, formatAmount, relativeDays } from '@/lib/format';
 import type { Bill } from '@/lib/types';
 
-const MONTH = DEMO_MONTH;
+const MONTH = currentMonth();
 
 const shortDate = (value: string) => new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 

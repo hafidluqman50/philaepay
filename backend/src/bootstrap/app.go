@@ -52,7 +52,7 @@ func Run() {
 		worker := &indexer.Indexer{
 			Chain: chain, Users: registry.Users, Transfers: registry.Transfers,
 			Receipts: registry.Receipts, State: registry.Indexer,
-			StartBlock: cfg.IndexerStartBlock, Chunk: cfg.IndexerChunk,
+			StartBlock: cfg.IndexerStartBlock, Chunk: cfg.IndexerChunk, MaxBackfill: cfg.IndexerMaxBackfill,
 			Interval: cfg.IndexerInterval,
 		}
 		go worker.Run(context.Background())

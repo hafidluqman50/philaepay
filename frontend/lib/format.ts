@@ -42,7 +42,11 @@ export function monthLabel(value: string): string {
 
 export const DEMO_NOW = new Date('2026-12-15T00:00:00Z');
 
-export const DEMO_MONTH = process.env.NEXT_PUBLIC_DEMO_MONTH ?? '2026-12';
+/** The current statement month, in the same shape the API expects. */
+export const currentMonth = (): string => {
+    const now = new Date();
+    return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+};
 
 export function relativeDays(value: string, now = DEMO_NOW): number {
     const target = new Date(value).getTime();

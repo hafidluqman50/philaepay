@@ -19,6 +19,7 @@ type Config struct {
 	IndexerEnabled       bool
 	IndexerStartBlock    uint64
 	IndexerChunk         uint64
+	IndexerMaxBackfill   uint64
 	IndexerInterval      time.Duration
 }
 
@@ -36,6 +37,7 @@ func Load() Config {
 		IndexerEnabled:       envBool("INDEXER_ENABLED", true),
 		IndexerStartBlock:    envUint("INDEXER_START_BLOCK", 0),
 		IndexerChunk:         envUint("INDEXER_CHUNK", 1000),
+		IndexerMaxBackfill:   envUint("INDEXER_MAX_BACKFILL", 50000),
 		IndexerInterval:      time.Duration(envUint("INDEXER_POLL_SECONDS", 5)) * time.Second,
 	}
 }

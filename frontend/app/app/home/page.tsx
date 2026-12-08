@@ -9,10 +9,10 @@ import { Screen } from '@/components/Screen';
 import { Toast } from '@/components/Overlay';
 import { useAuthGuard, useLogout } from '@/hooks/useAuth';
 import { useAccount, useAccountStatus, useActivity, useDecide, useFindings, useSession, useStatement } from '@/hooks/queries';
-import { DEMO_MONTH, relativeTime, shortAddress } from '@/lib/format';
+import { currentMonth, relativeTime, shortAddress } from '@/lib/format';
 import { PRIMARY_ADDRESS_INDEX_KEY } from '@/lib/recovery';
 
-const MONTH = DEMO_MONTH;
+const MONTH = currentMonth();
 
 const CARD_STEP = 312;
 

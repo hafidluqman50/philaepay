@@ -3,9 +3,9 @@
 import { Screen } from '@/components/Screen';
 import { useAuthGuard } from '@/hooks/useAuth';
 import { useBills, useStatement } from '@/hooks/queries';
-import { DEMO_MONTH, formatAmount, formatSignedAmount, monthLabel } from '@/lib/format';
+import { currentMonth, formatAmount, formatSignedAmount, monthLabel } from '@/lib/format';
 
-const MONTH = DEMO_MONTH;
+const MONTH = currentMonth();
 
 const BAR_COLORS = ['#da291c', '#fff', '#969696', '#303030'];
 
