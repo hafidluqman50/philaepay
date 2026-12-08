@@ -15,6 +15,7 @@ func RegisterRoutes(rg *gin.RouterGroup, auth *repository.AuthRepository) {
 	})
 
 	rg.POST("/account/deploy", publichandler.DeployAccount)
+	rg.GET("/account/:address/status", publichandler.AccountStatus)
 	rg.POST("/auth/nonce", publichandler.Nonce)
 	rg.POST("/auth/wallet", publichandler.WalletLogin)
 	rg.POST("/auth/logout", publichandler.Logout)

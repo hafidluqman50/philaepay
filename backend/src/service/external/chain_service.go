@@ -52,6 +52,7 @@ type Client interface {
 	Merchant(ctx context.Context, merchantID uint64) (Merchant, error)
 	AccountKeyHash(ctx context.Context, account string) (common.Hash, error)
 	AccountVerifier(ctx context.Context, account string) (common.Address, error)
+	AccountAddress(ctx context.Context, pkHash string, salt string) (common.Address, error)
 	DeployAccount(ctx context.Context, pkHash string, salt string) (string, error)
 }
 
@@ -365,6 +366,28 @@ func (client *RPCClient) AccountKeyHash(ctx context.Context, account string) (co
 	}
 
 	return common.HexToHash(result[:66]), nil
+}
+
+func (client *RPCClient) AccountAddress(ctx context.Context, pkHash string, salt string) (common.Address, error) {
+	if client.eth == nil || client.factory == "" || len(client.factoryABI.Methods) == 0 {
+		return common.Address{}, ErrNotConfigured
+	}
+
+	data, err := client.factoryABI.Pack("accountAddress", common.HexToHash(pkHash), common.HexToHash(salt))
+	if err != nil {
+		return common.Address{}, err
+	}
+
+	result, err := client.ethCall(ctx, client.factory, data)
+	if err != nil {
+		return common.Address{}, err
+	}
+
+	if len(result) < 66 {
+		return common.Address{}, fmt.Errorf("chain: invalid address response")
+	}
+
+	return common.HexToAddress(result[:66]), nil
 }
 
 func (client *RPCClient) AccountVerifier(ctx context.Context, account string) (common.Address, error) {

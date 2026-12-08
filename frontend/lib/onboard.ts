@@ -1,6 +1,6 @@
 import { setToken, requestNonce, walletLogin, deployAccount } from './api';
 import { isDeployed, walletFromWords, type Wallet } from './account';
-import { signMessage } from './mldsa';
+import { signMessage, deployMessage } from './mldsa';
 import { saveVault } from './vault';
 import { setWalletSession } from './wallet';
 
@@ -19,7 +19,19 @@ export async function createWallet(words: string[], password: string): Promise<W
     const wallet = await walletFromWords(words);
 
     if (!(await isDeployed(wallet.address))) {
-        await deployAccount({ account: wallet.address, pkHash: wallet.pkHash, salt: wallet.salt });
+        const timestamp = Math.floor(Date.now() / 1000);
+        const signature = signMessage(
+            { publicKey: wallet.key.publicKey, secretKey: wallet.key.secretKey },
+            deployMessage(wallet.pkHash, wallet.salt, timestamp),
+        );
+        await deployAccount({
+            account: wallet.address,
+            pkHash: wallet.pkHash,
+            salt: wallet.salt,
+            timestamp,
+            signature,
+            publicKey: wallet.publicKey,
+        });
     }
 
     await saveVault({

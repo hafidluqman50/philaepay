@@ -10,6 +10,7 @@ type Registry struct {
 	Bills     *BillRepository
 	Decisions *DecisionRepository
 	Labels    *LabelRepository
+	Account   *AccountRepository
 	Auth      *AuthRepository
 	Indexer   *IndexerRepository
 }
@@ -23,6 +24,7 @@ func NewRegistry(db *gorm.DB) *Registry {
 		Bills:     &BillRepository{DB: db},
 		Decisions: &DecisionRepository{DB: db},
 		Labels:    &LabelRepository{DB: db},
+		Account:   &AccountRepository{DB: db},
 		Auth:      &AuthRepository{DB: db},
 		Indexer:   &IndexerRepository{DB: db},
 	}

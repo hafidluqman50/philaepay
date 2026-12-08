@@ -78,6 +78,10 @@ func (chain *Chain) AccountKeyHash(ctx context.Context, account string) (common.
 	return common.Hash{}, nil
 }
 
+func (chain *Chain) AccountAddress(ctx context.Context, pkHash string, salt string) (common.Address, error) {
+	return common.HexToAddress(pkHash), nil
+}
+
 func (chain *Chain) AccountVerifier(ctx context.Context, account string) (common.Address, error) {
 	return common.Address{}, nil
 }

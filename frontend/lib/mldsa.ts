@@ -85,3 +85,8 @@ function encodeAbiBytes(a: Uint8Array, b: Uint8Array): Uint8Array {
 
     return out;
 }
+
+/** The exact string the backend verifies before it spends relayer gas. */
+export function deployMessage(pkHash: string, salt: string, timestamp: number): string {
+    return `philaepay:deploy:${pkHash.toLowerCase()}:${salt.toLowerCase()}:${timestamp}`;
+}

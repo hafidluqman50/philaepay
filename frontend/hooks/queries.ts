@@ -10,6 +10,7 @@ import {
     createDecision,
     decide,
     getAccount,
+    getAccountStatus,
     getActivity,
     getBills,
     getFindings,
@@ -58,6 +59,17 @@ export function useAccount() {
 
 export function useActivity(limit = 20) {
     return useQuery({ queryKey: queryKeys.activity(limit), queryFn: () => getActivity(limit) });
+}
+
+export function useAccountStatus(address: string) {
+    return useQuery({
+        queryKey: ['accountStatus', address],
+        queryFn: () => getAccountStatus(address),
+        enabled: Boolean(address),
+        // the backend verifies in the background, so poll until it settles
+        refetchInterval: (query) => (query.state.data?.status === 'pending' ? 4000 : false),
+        staleTime: 0,
+    });
 }
 
 export function useBills() {
@@ -137,7 +149,7 @@ export function useWalletLogin() {
 
 export function useDeployAccount() {
     return useMutation({
-        mutationFn: (input: { account: string; pkHash: string; salt: string }) => deployAccountApi(input),
+        mutationFn: (input: { account: string; pkHash: string; salt: string; timestamp: number; signature: string; publicKey: string }) => deployAccountApi(input),
     });
 }
 

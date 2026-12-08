@@ -77,8 +77,22 @@ export async function deployAccount(input: {
     account: string;
     pkHash: string;
     salt: string;
-}): Promise<{ txHash?: string; alreadyDeployed?: boolean }> {
+    timestamp: number;
+    signature: string;
+    publicKey: string;
+}): Promise<{ txHash?: string; alreadyDeployed?: boolean; status: string }> {
     return request('/public/account/deploy', { method: 'POST', body: JSON.stringify(input) });
+}
+
+export type AccountStatus = {
+    address: string;
+    status: 'pending' | 'verified' | 'failed' | 'unknown';
+    verifiedAt?: string;
+    error?: string;
+};
+
+export async function getAccountStatus(address: string): Promise<AccountStatus> {
+    return request(`/public/account/${address}/status`);
 }
 
 

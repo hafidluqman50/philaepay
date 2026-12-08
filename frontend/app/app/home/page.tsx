@@ -8,7 +8,7 @@ import { DebitCard } from '@/components/DebitCard';
 import { Screen } from '@/components/Screen';
 import { Toast } from '@/components/Overlay';
 import { useAuthGuard, useLogout } from '@/hooks/useAuth';
-import { useAccount, useActivity, useDecide, useFindings, useSession, useStatement } from '@/hooks/queries';
+import { useAccount, useAccountStatus, useActivity, useDecide, useFindings, useSession, useStatement } from '@/hooks/queries';
 import { DEMO_MONTH, relativeTime, shortAddress } from '@/lib/format';
 import { PRIMARY_ADDRESS_INDEX_KEY } from '@/lib/recovery';
 
@@ -85,6 +85,8 @@ export default function Home() {
     const storedIndex = typeof window === 'undefined' ? 0 : Number(window.localStorage.getItem(PRIMARY_ADDRESS_INDEX_KEY) ?? 0);
     const accountLabel = `Account ${Number.isFinite(storedIndex) ? storedIndex + 1 : 1}`;
     const accountAddress = account.data?.address ?? '';
+    const verification = useAccountStatus(accountAddress);
+    const verificationStatus = verification.data?.status ?? 'unknown';
 
     const monthLine = statement.data
         ? `${longMonth(statement.data.month)} · out ${twoDecimals(statement.data.out)} · in ${twoDecimals(statement.data.in)}`
@@ -93,6 +95,21 @@ export default function Home() {
     return (
         <Screen>
             <Toast message={toast} />
+            {verificationStatus === 'pending' || verificationStatus === 'failed' ? (
+                <div className="mx-22 mt-16 flex items-start gap-10 rounded-card bg-sheet px-14 py-12 shadow-[inset_0_0_0_1px_#303030]">
+                    <span className="mt-[2px] h-[8px] w-[8px] shrink-0 rounded-pill bg-muted" />
+                    <div className="flex flex-col gap-2">
+                        <span className="font-[600] text-[13px]">
+                            {verificationStatus === 'pending' ? 'Verifying your account' : 'Account not verified yet'}
+                        </span>
+                        <span className="text-[12px] leading-[1.45] text-muted">
+                            {verificationStatus === 'pending'
+                                ? 'We are publishing the contract source to the explorer. This happens in the background and you can keep using the wallet.'
+                                : 'The explorer did not confirm the source. The wallet still works; verification will be retried automatically.'}
+                        </span>
+                    </div>
+                </div>
+            ) : null}
             <div className="flex flex-col gap-16 px-22 pt-24">
                 <header className="flex items-center justify-between gap-12">
                     <span className="font-[600] text-[18px]">Philae<span className="text-red">Pay</span></span>

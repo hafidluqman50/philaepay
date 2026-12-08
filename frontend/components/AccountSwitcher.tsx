@@ -8,7 +8,7 @@ import { ADDRESS_KEY, loginWallet } from '@/lib/onboard';
 import { shortAddress } from '@/lib/format';
 import { openVault, saveVault } from '@/lib/vault';
 import { getWalletSession } from '@/lib/wallet';
-import { bytesToHex } from '@/lib/mldsa';
+import { bytesToHex, signMessage, deployMessage } from '@/lib/mldsa';
 import { walletFromWords, isDeployed } from '@/lib/account';
 import { deployAccount } from '@/lib/api';
 
@@ -87,7 +87,19 @@ export function AccountSwitcher({
         try {
             const wallet = await walletFromWords(words, account.index);
             if (!(await isDeployed(wallet.address))) {
-                await deployAccount({ account: wallet.address, pkHash: wallet.pkHash, salt: wallet.salt });
+                const timestamp = Math.floor(Date.now() / 1000);
+                const signature = signMessage(
+                    { publicKey: wallet.key.publicKey, secretKey: wallet.key.secretKey },
+                    deployMessage(wallet.pkHash, wallet.salt, timestamp),
+                );
+                await deployAccount({
+                    account: wallet.address,
+                    pkHash: wallet.pkHash,
+                    salt: wallet.salt,
+                    timestamp,
+                    signature,
+                    publicKey: wallet.publicKey,
+                });
             }
 
             const secretKey = `0x${bytesToHex(wallet.key.secretKey)}`;
