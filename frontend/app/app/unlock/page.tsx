@@ -1,16 +1,20 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useEffect, useState } from 'react';
 import { Button } from '@/components/Button';
 import { Screen } from '@/components/Screen';
 import { loginWallet } from '@/lib/onboard';
 import { shortAddress } from '@/lib/format';
 import { getVaultMeta, openVault, type VaultMeta } from '@/lib/vault';
 
-export default function Unlock() {
+function UnlockFlow() {
     const router = useRouter();
+    const params = useSearchParams();
+    const next = params.get('next') ?? '';
+    // only an in-app path is accepted, so this cannot be used as an open redirect
+    const returnTo = next.startsWith('/app/') ? next : '/app/home';
     const [busy, setBusy] = useState(false);
     const [password, setPassword] = useState('');
     const [error, setError] = useState('');
@@ -52,7 +56,7 @@ export default function Unlock() {
                 address: vault.address,
             });
             window.localStorage.setItem('philaepay.address', vault.address);
-            router.replace('/app/home');
+            router.replace(returnTo);
         } catch (reason) {
             setError(reason instanceof Error ? reason.message : 'Could not unlock');
         } finally {
@@ -96,5 +100,13 @@ export default function Unlock() {
                 </Link>
             </div>
         </Screen>
+    );
+}
+
+export default function Unlock() {
+    return (
+        <Suspense fallback={null}>
+            <UnlockFlow />
+        </Suspense>
     );
 }
