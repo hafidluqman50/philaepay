@@ -78,6 +78,10 @@ func (chain *Chain) AccountKeyHash(ctx context.Context, account string) (common.
 	return common.Hash{}, nil
 }
 
+func (chain *Chain) AccountVerifier(ctx context.Context, account string) (common.Address, error) {
+	return common.Address{}, nil
+}
+
 func (chain *Chain) DeployAccount(ctx context.Context, pkHash string, salt string) (string, error) {
 	return "0xmock-deploy", nil
 }
