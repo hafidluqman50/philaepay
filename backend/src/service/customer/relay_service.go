@@ -61,13 +61,9 @@ func (service *CheckoutService) SubmitRelay(ctx context.Context, account string,
 		return model.Receipt{}, err
 	}
 
-	transfer := model.Transfer{
-		UserID: user.ID, TxHash: txHash, BlockTime: now, From: account, To: input.To,
-		Amount: input.Amount, ReceiptDigest: &receipt.Digest, Kind: "payment",
-	}
-	if err := service.Transfers.Insert(ctx, transfer); err != nil {
-		return model.Receipt{}, err
-	}
+	// The transfer row is written by the indexer from the chain log, which carries
+	// the real block and log index. Writing one here as well produced a second row
+	// for the same payment and doubled the statement total.
 
 	return receipt, nil
 }
