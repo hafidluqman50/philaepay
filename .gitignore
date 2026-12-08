@@ -14,3 +14,4 @@ smart-contract/lib/
 backend/*.db
 backend/backend
 frontend/tsconfig.tsbuildinfo
+frontend/.next/
