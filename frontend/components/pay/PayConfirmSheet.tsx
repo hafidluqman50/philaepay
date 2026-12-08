@@ -113,6 +113,8 @@ const PayConfirmSheet = ({ open, onClose, payee, amount, balance, account }: Pay
                 setSentHash(sent.txHash);
                 later(() => {
                     setPhase('done');
+                    // a transfer has no receipt to read, so it returns by itself
+                    later(goHome, 2200);
                 }, Math.max(0, 2600 - (Date.now() - startedAt)));
             }
         } catch (reason) {
@@ -120,6 +122,11 @@ const PayConfirmSheet = ({ open, onClose, payee, amount, balance, account }: Pay
             setPhase('confirm');
             setError(reason instanceof Error ? reason.message : 'Payment failed');
         }
+    };
+
+    const goHome = () => {
+        onClose();
+        router.push('/app/home');
     };
 
     const close = () => {
@@ -201,6 +208,7 @@ const PayConfirmSheet = ({ open, onClose, payee, amount, balance, account }: Pay
                     {receipt ? (
                         <Link className="b bw" href={`/app/receipts/${receipt.digest}`}>View receipt</Link>
                     ) : null}
+                    <button className="b bp" onClick={goHome} type="button">Back to home</button>
                 </>
             ) : null}
         </Sheet>
