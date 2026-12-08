@@ -1,3 +1,4 @@
+import { shortAddress } from '@/lib/format';
 import type { Payee } from '@/lib/types';
 
 export type PayeeTarget = {
@@ -27,10 +28,26 @@ export const toPayeeTarget = (payee: Payee): PayeeTarget => ({
     category: payee.category,
 });
 
+export const addressPayee = (address: string): PayeeTarget | null => {
+    if (!ADDRESS_PATTERN.test(address)) {
+        return null;
+    }
+    return {
+        key: 'address',
+        kind: 'address',
+        name: shortAddress(address),
+        sub: 'Address · no receipt',
+        initial: '0x',
+        receipts: false,
+        to: address,
+        category: 0,
+        address,
+    };
+};
+
 /**
- * An address is only payable when it is the payout of a registered merchant.
- * Sending to an unregistered address is not offered: every payment in this
- * wallet carries a receipt, and a blind transfer has none.
+ * A pasted address resolves to a registered merchant when it is one, otherwise
+ * it stays a plain transfer. This is a wallet: it can send anywhere.
  */
 export const findPayee = (payees: PayeeTarget[], key: string | null, address: string | null): PayeeTarget | null => {
     if (!key) {
@@ -41,7 +58,7 @@ export const findPayee = (payees: PayeeTarget[], key: string | null, address: st
             return null;
         }
         const match = payees.find((payee) => payee.to.toLowerCase() === address.toLowerCase());
-        return match ?? null;
+        return match ?? addressPayee(address);
     }
     return payees.find((payee) => payee.key === key) ?? null;
 };

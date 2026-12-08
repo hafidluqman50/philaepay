@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { getWalletSession } from '@/lib/wallet';
 import { Sheet } from '@/components/Overlay';
-import { useSendSelfPayment } from '@/hooks/queries';
+import { useSendSelfPayment, useSendTransfer } from '@/hooks/queries';
 import type { Receipt } from '@/lib/types';
 import { formatMicros } from './money';
 import type { PayeeTarget } from './payees';
@@ -20,6 +20,7 @@ type PayConfirmSheetProps = {
 };
 
 const MERCHANT_STEPS = ['Signing on this device', 'Relayer submits to Aevum', 'Checking the merchant receipt'];
+const SEND_STEPS = ['Signing on this device', 'Relayer submits to Aevum', 'Confirmed on Aevum'];
 
 const brief = (value: string): string => (value.length > 16 ? `${value.slice(0, 6)}…${value.slice(-4)}` : value);
 
@@ -28,9 +29,11 @@ const PayConfirmSheet = ({ open, onClose, payee, amount, balance, account }: Pay
     const [step, setStep] = useState(0);
     const [error, setError] = useState('');
     const [receipt, setReceipt] = useState<Receipt | null>(null);
+    const [sentHash, setSentHash] = useState('');
     const timers = useRef<number[]>([]);
     const payeeKey = payee?.key ?? '';
     const merchantPayment = useSendSelfPayment();
+    const transfer = useSendTransfer();
     const router = useRouter();
 
     const stopTimers = () => {
@@ -51,6 +54,7 @@ const PayConfirmSheet = ({ open, onClose, payee, amount, balance, account }: Pay
         setStep(0);
         setError('');
         setReceipt(null);
+        setSentHash('');
         return stopTimers;
     }, [open, amount, payeeKey]);
 
@@ -59,8 +63,12 @@ const PayConfirmSheet = ({ open, onClose, payee, amount, balance, account }: Pay
     }
 
     const after = Math.max(0, balance - amount);
-    const receiptLine = 'The shop signs your receipt. You will see it right after paying.';
-    const steps = MERCHANT_STEPS;
+    const isMerchant = payee.kind === 'merchant';
+    const note = isMerchant ? 'Amount you entered' : 'Plain transfer';
+    const receiptLine = isMerchant
+        ? 'The shop signs your receipt. You will see it right after paying.'
+        : 'No receipt: this is not a registered shop. Check the address, a send cannot be undone.';
+    const steps = isMerchant ? MERCHANT_STEPS : SEND_STEPS;
     const locked = !getWalletSession();
 
     const unlock = () => {
@@ -89,16 +97,24 @@ const PayConfirmSheet = ({ open, onClose, payee, amount, balance, account }: Pay
         later(() => setStep(2), 1700);
         later(() => setStep(3), 2600);
         try {
-            const result = await merchantPayment.mutateAsync({
-                merchantId: payee.merchantId ?? 0,
-                to: payee.to,
-                amount,
-                category: payee.category,
-            });
-            later(() => {
-                setReceipt(result);
-                setPhase('done');
-            }, Math.max(0, 2600 - (Date.now() - startedAt)));
+            if (isMerchant) {
+                const result = await merchantPayment.mutateAsync({
+                    merchantId: payee.merchantId ?? 0,
+                    to: payee.to,
+                    amount,
+                    category: payee.category,
+                });
+                later(() => {
+                    setReceipt(result);
+                    setPhase('done');
+                }, Math.max(0, 2600 - (Date.now() - startedAt)));
+            } else {
+                const sent = await transfer.mutateAsync({ to: payee.to, amount });
+                setSentHash(sent.txHash);
+                later(() => {
+                    setPhase('done');
+                }, Math.max(0, 2600 - (Date.now() - startedAt)));
+            }
         } catch (reason) {
             stopTimers();
             setPhase('confirm');
@@ -121,7 +137,7 @@ const PayConfirmSheet = ({ open, onClose, payee, amount, balance, account }: Pay
                     <div className="row">
                         <div className="min-w-0">
                             <div className="text-[20px] font-[600]">{payee.name}</div>
-                            <div className="text-[13px] text-muted">Amount you entered</div>
+                            <div className="text-[13px] text-muted">{note}</div>
                         </div>
                         <div className="font-[300] text-[32px]">{formatMicros(amount)}</div>
                     </div>
@@ -138,7 +154,7 @@ const PayConfirmSheet = ({ open, onClose, payee, amount, balance, account }: Pay
                         </div>
                     </div>
                     <div className="flex items-start gap-8 text-[13px] leading-[1.45] text-muted">
-                        <span className="ok shrink-0">Receipt</span>
+                        {isMerchant ? <span className="ok shrink-0">Receipt</span> : <span className="no shrink-0">No receipt</span>}
                         <span>{receiptLine}</span>
                     </div>
                     {error ? <div className="text-[13px] leading-[1.45] text-red-text">{error}</div> : null}
@@ -168,14 +184,18 @@ const PayConfirmSheet = ({ open, onClose, payee, amount, balance, account }: Pay
                 <>
                     <div className="flex flex-col items-center gap-10 py-8">
                         <span className="pop flex h-[56px] w-[56px] items-center justify-center rounded-pill bg-green text-[26px]">✓</span>
-                        <div className="text-[20px] font-[600]">Paid, receipt verified</div>
+                        <div className="text-[20px] font-[600]">{isMerchant ? 'Paid, receipt verified' : 'Sent'}</div>
                         <div className="text-[13px] text-muted">
                             {receipt ? `${formatMicros(receipt.amount)} tUSD8 to ${payee.name}` : `${formatMicros(amount)} tUSD8 to ${payee.name}`}
+                            {isMerchant ? '' : ' · no receipt'}
                         </div>
-                        {receipt ? (
+                        {isMerchant && receipt ? (
                             <div className="text-center font-mono text-[12px] text-muted">
                                 Receipt {brief(receipt.digest)} · tx {brief(receipt.txHash)}
                             </div>
+                        ) : null}
+                        {!isMerchant && sentHash ? (
+                            <div className="text-center font-mono text-[12px] text-muted">tx {brief(sentHash)}</div>
                         ) : null}
                     </div>
                     {receipt ? (

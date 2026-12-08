@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { ADDRESS_PATTERN, filterPayees, payeeHref, toPayeeTarget } from '@/components/pay/payees';
+import { ADDRESS_PATTERN, addressHref, filterPayees, payeeHref, toPayeeTarget } from '@/components/pay/payees';
 import { Screen } from '@/components/Screen';
 import { useAuthGuard } from '@/hooks/useAuth';
 import { useActivity } from '@/hooks/queries';
@@ -53,11 +53,12 @@ export default function PayHub() {
 
     const value = query.trim();
     const targets = (payees.data ?? []).map(toPayeeTarget);
-    // A pasted address is only payable when it belongs to a registered shop.
-    const addressTarget = ADDRESS_PATTERN.test(value)
+    // A pasted address resolves to a shop when registered, otherwise it is a
+    // plain transfer. A wallet has to be able to send anywhere.
+    const addressHit = ADDRESS_PATTERN.test(value);
+    const addressTarget = addressHit
         ? targets.find((target) => target.to.toLowerCase() === value.toLowerCase()) ?? null
         : null;
-    const unknownAddress = ADDRESS_PATTERN.test(value) && !addressTarget;
     const recent = (() => {
         const seen = new Set<string>();
         const rows: { payee: ReturnType<typeof toPayeeTarget>; time: string }[] = [];
@@ -74,8 +75,8 @@ export default function PayHub() {
         }
         return rows;
     })();
-    const matches = ADDRESS_PATTERN.test(value) ? [] : filterPayees(recent.map((row) => row.payee), query);
-    const noHits = Boolean(value) && matches.length === 0 && !ADDRESS_PATTERN.test(value);
+    const matches = addressHit ? [] : filterPayees(recent.map((row) => row.payee), query);
+    const noHits = Boolean(value) && matches.length === 0 && !addressHit;
     const error = payees.error instanceof Error ? payees.error.message : '';
 
     return (
@@ -117,11 +118,19 @@ export default function PayHub() {
                         </button>
                     ) : null}
 
-                    {unknownAddress ? (
-                        <div className="rounded-card bg-surface px-14 py-12 text-[13px] leading-[1.5] text-red-text">
-                            That address is not a registered shop. This wallet only pays registered merchants, so
-                            every payment carries a receipt.
-                        </div>
+                    {addressHit && !addressTarget ? (
+                        <button
+                            className="li"
+                            onClick={() => router.push(addressHref(value))}
+                            style={{ background: '#303030', border: 0, borderRadius: 8, padding: '14px 16px' }}
+                            type="button"
+                        >
+                            <span>
+                                <span className="block font-mono text-[14px]">{shortAddress(value)}</span>
+                                <span className="mt-2 block text-[13px] text-muted">Send to this address · no receipt</span>
+                            </span>
+                            <Chevron />
+                        </button>
                     ) : null}
 
                     {value ? (

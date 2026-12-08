@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import jsQR from 'jsqr';
-import { payeeHref, toPayeeTarget } from '@/components/pay/payees';
+import { addressHref, payeeHref, toPayeeTarget } from '@/components/pay/payees';
 import { Screen } from '@/components/Screen';
 import { useAuthGuard } from '@/hooks/useAuth';
 import { usePayees } from '@/hooks/queries';
@@ -39,14 +39,7 @@ export default function Scan() {
             (target) => target.kind === 'merchant'
                 && (target.merchantId === parsed.merchantId || target.to.toLowerCase() === parsed.address.toLowerCase()),
         );
-        // A QR for an address that is not a registered shop is refused here, with
-        // a reason, instead of bouncing the user back to the hub with no answer.
-        if (!merchant) {
-            setError('That address is not a registered shop. This wallet only pays registered merchants.');
-            setStatus('scanning');
-            return;
-        }
-        const href = payeeHref(merchant);
+        const href = merchant ? payeeHref(merchant) : addressHref(parsed.address);
         const next = parsed.amount ? `${href}&amount=${encodeURIComponent(parsed.amount)}` : href;
         handled.current = true;
         setError('');

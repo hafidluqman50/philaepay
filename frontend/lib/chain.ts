@@ -45,6 +45,16 @@ const erc20Abi = [
         ],
         outputs: [{ name: '', type: 'bool' }],
     },
+    {
+        type: 'function',
+        name: 'transfer',
+        stateMutability: 'nonpayable',
+        inputs: [
+            { name: 'to', type: 'address' },
+            { name: 'amount', type: 'uint256' },
+        ],
+        outputs: [{ name: '', type: 'bool' }],
+    },
 ] as const;
 
 const accountAbi = [
@@ -205,6 +215,44 @@ async function ensureAllowance(
         nonce: nonce.toString(),
         signature,
     });
+}
+
+/**
+ * A plain transfer: the account authorizes a token transfer directly with its
+ * ML-DSA key. No merchant and no receipt, but real funds move.
+ */
+export async function sendTransfer(to: string, amount: number): Promise<{ txHash: string }> {
+    const session = getWalletSession();
+    if (!session) {
+        throw new Error('Unlock the wallet first.');
+    }
+
+    const data = encodeFunctionData({
+        abi: erc20Abi,
+        functionName: 'transfer',
+        args: [to as Address, BigInt(amount)],
+    });
+    const nonce = BigInt(Date.now());
+    const digest = await client.readContract({
+        address: session.address as Address,
+        abi: accountAbi,
+        functionName: 'executeDigest',
+        args: [TOKEN_ADDRESS, 0n, data, nonce],
+    });
+    const signature = signDigest(
+        { publicKey: hexToBytes(session.publicKey), secretKey: hexToBytes(session.secretKey) },
+        digest,
+    );
+
+    const { txHash } = await accountExecute({
+        target: TOKEN_ADDRESS,
+        value: '0',
+        data,
+        nonce: nonce.toString(),
+        signature,
+    });
+
+    return { txHash };
 }
 
 export { ROUTER_ADDRESS };

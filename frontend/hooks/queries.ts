@@ -1,7 +1,7 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { signMerchantPayment } from '@/lib/chain';
+import { sendTransfer, signMerchantPayment } from '@/lib/chain';
 import { signMessage } from '@/lib/mldsa';
 import { hexToBytes } from '@/lib/mldsa';
 import { deployAccount as deployAccountApi } from '@/lib/api';
@@ -150,6 +150,12 @@ export function useWalletLogin() {
 export function useDeployAccount() {
     return useMutation({
         mutationFn: (input: { account: string; pkHash: string; salt: string; timestamp: number; signature: string; publicKey: string }) => deployAccountApi(input),
+    });
+}
+
+export function useSendTransfer() {
+    return useMutation({
+        mutationFn: ({ to, amount }: { to: string; amount: number }) => sendTransfer(to, amount),
     });
 }
 
