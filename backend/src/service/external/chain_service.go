@@ -10,6 +10,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ethereum/go-ethereum"
@@ -60,6 +61,7 @@ type RPCClient struct {
 	sessionKey  string
 	owner       common.Address
 	signer      Signer
+	sendMutex   sync.Mutex
 	chainID     *big.Int
 	routerABI   abi.ABI
 	registryABI abi.ABI
@@ -139,7 +141,14 @@ func (client *RPCClient) Session(ctx context.Context, address string) (Session, 
 	return decodeSession(result, client.sessionKey)
 }
 
+// sendLegacy serialises submission from the relayer. Two concurrent PendingNonceAt
+// calls return the same nonce, so both transactions are signed with it and one is
+// rejected, which surfaced as an intermittent 500. The mutex covers the nonce
+// read, the send and the receipt wait.
 func (client *RPCClient) sendLegacy(ctx context.Context, to common.Address, data []byte, gas uint64) (string, error) {
+	client.sendMutex.Lock()
+	defer client.sendMutex.Unlock()
+
 	from, err := client.signer.Address()
 	if err != nil {
 		return "", err

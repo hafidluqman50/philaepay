@@ -87,7 +87,7 @@ export function AccountSwitcher({
         try {
             const wallet = await walletFromWords(words, account.index);
             if (!(await isDeployed(wallet.address))) {
-                await deployAccount(wallet.pkHash, wallet.salt);
+                await deployAccount({ account: wallet.address, pkHash: wallet.pkHash, salt: wallet.salt });
             }
 
             const secretKey = `0x${bytesToHex(wallet.key.secretKey)}`;

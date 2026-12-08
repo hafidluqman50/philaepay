@@ -16,15 +16,16 @@ func DeployAccount(c *gin.Context) {
 	}
 
 	var input struct {
-		PkHash string `json:"pkHash"`
-		Salt   string `json:"salt"`
+		Account string `json:"account"`
+		PkHash  string `json:"pkHash"`
+		Salt    string `json:"salt"`
 	}
 	if err := c.ShouldBindJSON(&input); err != nil || input.PkHash == "" || input.Salt == "" {
 		response.Failure(c, apperror.Error("request: invalid body", http.StatusBadRequest, "invalid_request", err))
 		return
 	}
 
-	view, err := accountService.Deploy(c.Request.Context(), input.PkHash, input.Salt)
+	view, err := accountService.Deploy(c.Request.Context(), input.Account, input.PkHash, input.Salt)
 	if err != nil {
 		response.Failure(c, err)
 		return

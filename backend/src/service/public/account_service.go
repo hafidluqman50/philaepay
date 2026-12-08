@@ -7,7 +7,8 @@ import (
 )
 
 type AccountDeployView struct {
-	TxHash string `json:"txHash"`
+	TxHash          string `json:"txHash,omitempty"`
+	AlreadyDeployed bool   `json:"alreadyDeployed,omitempty"`
 }
 
 // AccountService deploys the counterfactual smart account. Deployment is
@@ -16,7 +17,15 @@ type AccountService struct {
 	Chain external.Client
 }
 
-func (service *AccountService) Deploy(ctx context.Context, pkHash string, salt string) (AccountDeployView, error) {
+// Deploy is idempotent: if the account already has code it returns without
+// sending a transaction, so a retry after a dropped response is safe.
+func (service *AccountService) Deploy(ctx context.Context, account string, pkHash string, salt string) (AccountDeployView, error) {
+	if account != "" {
+		if _, err := service.Chain.AccountKeyHash(ctx, account); err == nil {
+			return AccountDeployView{AlreadyDeployed: true}, nil
+		}
+	}
+
 	txHash, err := service.Chain.DeployAccount(ctx, pkHash, salt)
 	if err != nil {
 		return AccountDeployView{}, err

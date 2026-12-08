@@ -73,8 +73,12 @@ export async function walletLogin(address: string, nonce: string, signature: str
     return body.token;
 }
 
-export async function deployAccount(pkHash: string, salt: string): Promise<{ txHash: string }> {
-    return request('/public/account/deploy', { method: 'POST', body: JSON.stringify({ pkHash, salt }) });
+export async function deployAccount(input: {
+    account: string;
+    pkHash: string;
+    salt: string;
+}): Promise<{ txHash?: string; alreadyDeployed?: boolean }> {
+    return request('/public/account/deploy', { method: 'POST', body: JSON.stringify(input) });
 }
 
 

@@ -137,7 +137,7 @@ export function useWalletLogin() {
 
 export function useDeployAccount() {
     return useMutation({
-        mutationFn: (input: { pkHash: string; salt: string }) => deployAccountApi(input.pkHash, input.salt),
+        mutationFn: (input: { account: string; pkHash: string; salt: string }) => deployAccountApi(input),
     });
 }
 

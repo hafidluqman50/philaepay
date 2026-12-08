@@ -19,7 +19,7 @@ export async function createWallet(words: string[], password: string): Promise<W
     const wallet = await walletFromWords(words);
 
     if (!(await isDeployed(wallet.address))) {
-        await deployAccount(wallet.pkHash, wallet.salt);
+        await deployAccount({ account: wallet.address, pkHash: wallet.pkHash, salt: wallet.salt });
     }
 
     await saveVault({
