@@ -45,7 +45,7 @@ export default function ReceiptPage() {
                 <div className="stg flex flex-col gap-14">
                     <div>
                         <div className="font-[600] text-[12px] uppercase tracking-[.6px] text-red">
-                            {isTransfer ? 'Transfer receipt' : 'Merchant receipt'}
+                            {!data ? 'Receipt' : isTransfer ? 'Transfer receipt' : 'Merchant receipt'}
                         </div>
                         <h1 className="mt-8 font-[300] text-[30px] leading-[36px] tracking-[-.3px]">
                             {data ? (isTransfer ? shortAddress(data.to) : merchant) : '—'}
