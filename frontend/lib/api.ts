@@ -61,22 +61,6 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     return body as T;
 }
 
-export async function requestEmailCode(email: string): Promise<void> {
-    await request<void>('/public/onboarding/email/code', { method: 'POST', body: JSON.stringify({ email }) });
-}
-
-export async function verifyEmailCode(email: string, code: string): Promise<string> {
-    const body = await request<{ token: string }>('/public/onboarding/email/verify', {
-        method: 'POST',
-        body: JSON.stringify({ email, code }),
-    });
-    return body.token;
-}
-
-export async function bindAddress(email: string, address: string): Promise<void> {
-    await request('/public/onboarding/bind', { method: 'POST', body: JSON.stringify({ email, address }) });
-}
-
 export async function requestNonce(address: string): Promise<{ nonce: string; issuedAt: string }> {
     return request('/public/auth/nonce', { method: 'POST', body: JSON.stringify({ address }) });
 }

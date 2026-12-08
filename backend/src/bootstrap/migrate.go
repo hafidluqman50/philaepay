@@ -17,7 +17,6 @@ func Migrate(db *gorm.DB) error {
 		&model.Decision{},
 		&model.UserNonce{},
 		&model.UserSession{},
-		&model.EmailCode{},
 		&model.IndexerState{},
 	); err != nil {
 		return err

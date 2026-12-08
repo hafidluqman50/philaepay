@@ -62,18 +62,6 @@ func (repository *UserRepository) EnsureByAddress(ctx context.Context, address s
 	return user, repository.DB.WithContext(ctx).Create(&user).Error
 }
 
-func (repository *UserRepository) EnsureByEmail(ctx context.Context, email string) (model.User, error) {
-	user, found, err := repository.FindByEmail(ctx, email)
-	if err != nil {
-		return model.User{}, err
-	}
-	if found {
-		return user, nil
-	}
-	user = model.User{Email: email}
-	return user, repository.DB.WithContext(ctx).Create(&user).Error
-}
-
 func (repository *UserRepository) UpdateAddress(ctx context.Context, email string, address string) error {
 	return repository.DB.WithContext(ctx).Model(&model.User{}).Where("email = ?", email).Update("address", address).Error
 }

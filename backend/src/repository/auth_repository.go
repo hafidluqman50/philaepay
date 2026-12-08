@@ -16,17 +16,6 @@ type AuthRepository struct {
 	DB *gorm.DB
 }
 
-func (repository *AuthRepository) SaveCode(ctx context.Context, code model.EmailCode) error {
-	return repository.DB.WithContext(ctx).Create(&code).Error
-}
-
-func (repository *AuthRepository) ConsumeCode(ctx context.Context, email string, codeHash string, now time.Time) (bool, error) {
-	result := repository.DB.WithContext(ctx).Model(&model.EmailCode{}).
-		Where("email = ? AND code_hash = ? AND consumed = ? AND expires_at > ?", email, codeHash, false, now).
-		Update("consumed", true)
-	return result.RowsAffected > 0, result.Error
-}
-
 func (repository *AuthRepository) SaveNonce(ctx context.Context, nonce model.UserNonce) error {
 	return repository.DB.WithContext(ctx).Create(&nonce).Error
 }

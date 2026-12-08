@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"log/slog"
 	"math/big"
 	"net/http"
 	"strings"
@@ -33,50 +32,6 @@ type NonceView struct {
 
 type TokenView struct {
 	Token string `json:"token"`
-}
-
-type BindView struct {
-	Address string `json:"address"`
-}
-
-func (service *AuthService) RequestEmailCode(ctx context.Context, email string) error {
-	code, err := generateCode()
-	if err != nil {
-		return err
-	}
-
-	now := time.Now().UTC()
-	slog.InfoContext(ctx, "auth: email code", "email", email, "code", code)
-
-	return service.Auth.SaveCode(ctx, model.EmailCode{
-		Email:     email,
-		CodeHash:  hashCode(code),
-		ExpiresAt: now.Add(10 * time.Minute),
-		Consumed:  false,
-	})
-}
-
-func (service *AuthService) VerifyEmailCode(ctx context.Context, email string, code string) (TokenView, error) {
-	consumed, err := service.Auth.ConsumeCode(ctx, email, hashCode(code), time.Now().UTC())
-	if err != nil {
-		return TokenView{}, err
-	}
-
-	if !consumed {
-		return TokenView{}, apperror.Error("auth: code is invalid or expired", http.StatusUnauthorized, "invalid_code", nil)
-	}
-
-	user, err := service.Users.EnsureByEmail(ctx, email)
-	if err != nil {
-		return TokenView{}, err
-	}
-
-	token, err := service.issueToken(ctx, email, "", user.ID)
-	if err != nil {
-		return TokenView{}, err
-	}
-
-	return TokenView{Token: token}, nil
 }
 
 func (service *AuthService) RequestNonce(ctx context.Context, address string) (NonceView, error) {
@@ -157,40 +112,6 @@ func verifyWalletSignature(address string, nonce string, signature string) bool 
 	}
 
 	return false
-}
-
-func (service *AuthService) BindAddress(ctx context.Context, token string, email string, address string) (BindView, error) {
-	session, found, err := service.Auth.ResolveToken(ctx, token, time.Now().UTC())
-	if err != nil {
-		return BindView{}, err
-	}
-
-	if !found {
-		return BindView{}, apperror.Error("auth: token required", http.StatusUnauthorized, "unauthorized", nil)
-	}
-
-	if session.Address != "" && session.Address != address {
-		return BindView{}, apperror.Error("auth: address does not match token", http.StatusForbidden, "address_mismatch", nil)
-	}
-
-	if err := service.Auth.BindToken(ctx, token, address); err != nil {
-		return BindView{}, err
-	}
-
-	if err := service.Users.UpdateAddress(ctx, email, address); err != nil {
-		return BindView{}, err
-	}
-
-	now := time.Now().UTC()
-	if err := service.Users.Upsert(ctx, model.User{
-		Email:       email,
-		Address:     address,
-		LastLoginAt: &now,
-	}); err != nil {
-		return BindView{}, err
-	}
-
-	return BindView{Address: address}, nil
 }
 
 func (service *AuthService) issueToken(ctx context.Context, subject string, address string, userID uint) (string, error) {

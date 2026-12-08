@@ -16,12 +16,10 @@ import {
     getSession,
     getStatement,
     relayPayment,
-    requestEmailCode,
     requestNonce,
     walletLogin,
     runAnalyzer,
     setAutopay,
-    verifyEmailCode,
 } from '@/lib/api';
 import type { Account, Receipt } from '@/lib/types';
 
@@ -116,18 +114,6 @@ export function useRunAnalyzer() {
             queryClient.setQueryData(queryKeys.findings(month), findings);
             void queryClient.invalidateQueries({ queryKey: ['bills'] });
         },
-    });
-}
-
-export function useRequestEmailCode() {
-    return useMutation({ mutationFn: (email: string) => requestEmailCode(email) });
-}
-
-export function useVerifyEmailCode() {
-    const queryClient = useQueryClient();
-    return useMutation({
-        mutationFn: ({ email, code }: { email: string; code: string }) => verifyEmailCode(email, code),
-        onSuccess: () => queryClient.removeQueries(),
     });
 }
 
