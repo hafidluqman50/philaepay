@@ -37,6 +37,7 @@ error NotAuthorizedSigner(bytes32 signer);
 error InsufficientAllowance(uint256 available, uint256 required);
 error DigestMismatch(bytes32 provided, bytes32 expected);
 error NotAnAccount(address account);
+error PayoutNotSmartAccount(address payout);
 
 /// @notice Authorizes payments with ML-DSA-65 only. There is no ECDSA path.
 /// @dev The owner is the account contract, which verifies ML-DSA through ERC-1271.
@@ -513,6 +514,14 @@ contract PhilaePayRouter is EIP712, ReentrancyGuard {
         if (!merchant.active) revert MerchantInactive(payment.merchantId);
         if (payment.to != merchant.payout) {
             revert MerchantPayoutMismatch(payment.merchantId, payment.to, merchant.payout);
+        }
+        // A payout that is an EOA would put the merchant's money behind an ECDSA
+        // key, which is exactly what this router exists to avoid.
+        if (payment.to.code.length == 0) revert PayoutNotSmartAccount(payment.to);
+        try IPhilaeAccount(payment.to).PK_HASH() returns (bytes32 keyHash) {
+            if (keyHash == bytes32(0)) revert PayoutNotSmartAccount(payment.to);
+        } catch {
+            revert PayoutNotSmartAccount(payment.to);
         }
         if ((merchant.categoryMask & (uint32(1) << payment.category)) == 0) {
             revert MerchantCategoryNotAllowed(payment.merchantId, payment.category, merchant.categoryMask);

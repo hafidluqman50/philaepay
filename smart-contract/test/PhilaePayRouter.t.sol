@@ -20,7 +20,8 @@ import {
     DigestMismatch,
     NonceUsed,
     NotAuthorizedSigner,
-    NotAnAccount
+    NotAnAccount,
+    PayoutNotSmartAccount
 } from "../src/PhilaePayRouter.sol";
 import {IMLDSAVerifier} from "../src/accounts/MLDSAVerifier.sol";
 import {IPhilaeAccount} from "../src/accounts/PhilaeAccount.sol";
@@ -87,11 +88,16 @@ contract PhilaePayRouterTest is Test {
 
     address private payout;
     address private payoutTwo;
+    StubAccount private payoutAccount;
+    StubAccount private payoutAccountTwo;
     uint256 private merchantId;
 
     function setUp() public {
-        payout = makeAddr("payout");
-        payoutTwo = makeAddr("payoutTwo");
+        // A payout must be a smart account: the router refuses an EOA payout.
+        payoutAccount = new StubAccount(new StubVerifier(), keccak256("payout-key"));
+        payoutAccountTwo = new StubAccount(new StubVerifier(), keccak256("payout-key-two"));
+        payout = address(payoutAccount);
+        payoutTwo = address(payoutAccountTwo);
 
         ownerPublicKey = abi.encodePacked(keccak256("owner-public-key"));
         agentPublicKey = abi.encodePacked(keccak256("agent-public-key"));
@@ -472,6 +478,19 @@ contract PhilaePayRouterTest is Test {
 
         PhilaePayRouter.Session memory session = router.sessions(address(account), agentKeyHash);
         assertFalse(session.active);
+    }
+
+    function test_pay_rejectsEoaPayout() public {
+        address eoa = makeAddr("eoa-payout");
+        uint256 id = registry.register(keccak256("pubkey-eoa"), "https://example.test/eoa.json", SUBSCRIPTIONS, MASK_SUBSCRIPTIONS, eoa);
+
+        PhilaePayRouter.Pay memory payment = _newPay(ownerKeyHash, eoa, 40_000, SUBSCRIPTIONS, bytes32(0), 1);
+        payment.merchantId = id;
+        payment.receiptDigest = router.receiptDigestFor(payment);
+        bytes memory signature = _signatureFor(ownerPublicKey, router.payDigest(payment));
+
+        vm.expectRevert(abi.encodeWithSelector(PayoutNotSmartAccount.selector, eoa));
+        router.pay(payment, signature);
     }
 
     // ─── Digests and replay ───
