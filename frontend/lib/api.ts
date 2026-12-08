@@ -91,6 +91,16 @@ export type AccountStatus = {
     error?: string;
 };
 
+export async function accountExecute(input: {
+    target: string;
+    value: string;
+    data: string;
+    nonce: string;
+    signature: string;
+}): Promise<{ txHash: string }> {
+    return request('/customer/account/execute', { method: 'POST', body: JSON.stringify(input) });
+}
+
 export async function getAccountStatus(address: string): Promise<AccountStatus> {
     return request(`/public/account/${address}/status`);
 }

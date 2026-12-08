@@ -1,9 +1,11 @@
-import { createPublicClient, http, keccak256, toBytes, type Address, type Hex } from 'viem';
+import { createPublicClient, encodeFunctionData, http, keccak256, toBytes, type Address, type Hex } from 'viem';
 import { getWalletSession, setWalletSession } from './wallet';
 import { openVault } from './vault';
 import { hexToBytes, signDigest } from './mldsa';
+import { accountExecute } from './api';
 
 const ROUTER_ADDRESS = (process.env.NEXT_PUBLIC_ROUTER_ADDRESS ?? '0xf8db2c7da10482612ebb3f1938a802d3b1e642f8') as Address;
+const TOKEN_ADDRESS = (process.env.NEXT_PUBLIC_TUSD8_ADDRESS ?? '0x456569838f1d43009A91ebA4263147Afd7233483') as Address;
 const RPC_URL = process.env.NEXT_PUBLIC_RPC_URL ?? 'https://rpc-test.qday.info';
 
 const client = createPublicClient({ transport: http(RPC_URL) });
@@ -21,6 +23,44 @@ const PAY_COMPONENTS = [
     { name: 'decisionHash', type: 'bytes32' },
     { name: 'nonce', type: 'uint256' },
     { name: 'deadline', type: 'uint64' },
+] as const;
+
+const erc20Abi = [
+    {
+        type: 'function',
+        name: 'allowance',
+        stateMutability: 'view',
+        inputs: [
+            { name: 'owner', type: 'address' },
+            { name: 'spender', type: 'address' },
+        ],
+        outputs: [{ name: '', type: 'uint256' }],
+    },
+    {
+        type: 'function',
+        name: 'approve',
+        stateMutability: 'nonpayable',
+        inputs: [
+            { name: 'spender', type: 'address' },
+            { name: 'amount', type: 'uint256' },
+        ],
+        outputs: [{ name: '', type: 'bool' }],
+    },
+] as const;
+
+const accountAbi = [
+    {
+        type: 'function',
+        name: 'executeDigest',
+        stateMutability: 'view',
+        inputs: [
+            { name: 'target', type: 'address' },
+            { name: 'value', type: 'uint256' },
+            { name: 'data', type: 'bytes' },
+            { name: 'nonce', type: 'uint256' },
+        ],
+        outputs: [{ name: '', type: 'bytes32' }],
+    },
 ] as const;
 
 const routerAbi = [
@@ -76,6 +116,11 @@ export async function signMerchantPayment(payment: MerchantPayment, password?: s
         throw new Error('Enter your device password to unlock this wallet.');
     }
 
+    // The router pulls funds with transferFrom, so the account must approve it
+    // first. A contract account cannot sign an EIP-2612 permit, so the approval
+    // is an account-authorized `execute` call.
+    await ensureAllowance(session, BigInt(payment.amount));
+
     const issuedAt = Math.floor(Date.now() / 1000);
     const draft = {
         account: session.address as Address,
@@ -128,6 +173,47 @@ export async function signMerchantPayment(payment: MerchantPayment, password?: s
         signer: session.pkHash,
         signature,
     };
+}
+
+async function ensureAllowance(
+    session: { address: string; publicKey: string; secretKey: string; pkHash: string },
+    amount: bigint,
+): Promise<void> {
+    const current = await client.readContract({
+        address: TOKEN_ADDRESS,
+        abi: erc20Abi,
+        functionName: 'allowance',
+        args: [session.address as Address, ROUTER_ADDRESS],
+    });
+
+    if (current >= amount) {
+        return;
+    }
+
+    const data = encodeFunctionData({
+        abi: erc20Abi,
+        functionName: 'approve',
+        args: [ROUTER_ADDRESS, amount],
+    });
+    const nonce = BigInt(Date.now());
+    const digest = await client.readContract({
+        address: session.address as Address,
+        abi: accountAbi,
+        functionName: 'executeDigest',
+        args: [TOKEN_ADDRESS, 0n, data, nonce],
+    });
+    const signature = signDigest(
+        { publicKey: hexToBytes(session.publicKey), secretKey: hexToBytes(session.secretKey) },
+        digest,
+    );
+
+    await accountExecute({
+        target: TOKEN_ADDRESS,
+        value: '0',
+        data,
+        nonce: nonce.toString(),
+        signature,
+    });
 }
 
 export { ROUTER_ADDRESS };

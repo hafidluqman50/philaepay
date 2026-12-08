@@ -53,6 +53,7 @@ type Client interface {
 	AccountKeyHash(ctx context.Context, account string) (common.Hash, error)
 	AccountVerifier(ctx context.Context, account string) (common.Address, error)
 	AccountAddress(ctx context.Context, pkHash string, salt string) (common.Address, error)
+	ExecuteAccount(ctx context.Context, call AccountCall) (string, error)
 	DeployAccount(ctx context.Context, pkHash string, salt string) (string, error)
 }
 
@@ -366,6 +367,36 @@ func (client *RPCClient) AccountKeyHash(ctx context.Context, account string) (co
 	}
 
 	return common.HexToHash(result[:66]), nil
+}
+
+// AccountCall is an account-authorized call, already signed by the owner key.
+// The backend only relays it: it cannot produce the signature.
+type AccountCall struct {
+	Account   string
+	Target    string
+	Value     *big.Int
+	Data      []byte
+	Nonce     *big.Int
+	Signature []byte
+}
+
+func (client *RPCClient) ExecuteAccount(ctx context.Context, call AccountCall) (string, error) {
+	if client.eth == nil || len(client.accountABI.Methods) == 0 {
+		return "", ErrNotConfigured
+	}
+
+	target := common.HexToAddress(call.Target)
+	value := call.Value
+	if value == nil {
+		value = big.NewInt(0)
+	}
+
+	data, err := client.accountABI.Pack("execute", target, value, call.Data, call.Nonce, call.Signature)
+	if err != nil {
+		return "", err
+	}
+
+	return client.sendLegacy(ctx, common.HexToAddress(call.Account), data, 1_000_000)
 }
 
 func (client *RPCClient) AccountAddress(ctx context.Context, pkHash string, salt string) (common.Address, error) {
