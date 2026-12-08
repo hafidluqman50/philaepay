@@ -396,7 +396,8 @@ func (client *RPCClient) ExecuteAccount(ctx context.Context, call AccountCall) (
 		return "", err
 	}
 
-	return client.sendLegacy(ctx, common.HexToAddress(call.Account), data, 1_000_000)
+	// execute verifies an ML-DSA signature inside the contract: about 9.6M gas.
+	return client.sendLegacy(ctx, common.HexToAddress(call.Account), data, 12_000_000)
 }
 
 func (client *RPCClient) AccountAddress(ctx context.Context, pkHash string, salt string) (common.Address, error) {
