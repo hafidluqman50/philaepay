@@ -45,7 +45,7 @@ func (indexer *Indexer) Run(ctx context.Context) {
 	if head, err := indexer.Chain.BlockNumber(ctx); err == nil && indexer.MaxBackfill > 0 {
 		if head > next && head-next > indexer.MaxBackfill {
 			start := head - indexer.MaxBackfill
-			log.Printf("indexer: cursor %d is %d blocks behind head %d, resuming at %d (INDEXER_MAX_BACKFILL=%d)",
+			log.Printf("indexer: cursor %d is %d blocks behind head %d, resuming at %d (INDEXER_MAX_BACKFILL=%d) - the skipped range is not indexed",
 				next, head-next, head, start, indexer.MaxBackfill)
 			next = start
 		}
