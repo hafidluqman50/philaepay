@@ -8,7 +8,7 @@ import { payeeHref, toPayeeTarget } from '@/components/pay/payees';
 import { Screen } from '@/components/Screen';
 import { Toast } from '@/components/Overlay';
 import { useAuthGuard } from '@/hooks/useAuth';
-import { useActivity, useBills, useCreateDecision, useFindings, usePayees, usePayBill, useRunAnalyzer, useSession, useStatement } from '@/hooks/queries';
+import { useActivity, useBills, useCreateDecision, useFindings, usePayees, useRunAnalyzer, useSession, useStatement } from '@/hooks/queries';
 import { DEMO_MONTH, DEMO_NOW, formatAmount, relativeDays } from '@/lib/format';
 import type { ActivityItem, Bill, Receipt, Session, Statement } from '@/lib/types';
 
@@ -432,7 +432,6 @@ export default function AgentChat() {
     const activity = useActivity(100);
     const payees = usePayees();
     const decision = useCreateDecision();
-    const payBillMutation = usePayBill();
     const analyze = useRunAnalyzer();
     const [messages, setMessages] = useState<Message[]>([]);
     const [typing, setTyping] = useState(false);
@@ -570,45 +569,13 @@ export default function AgentChat() {
     };
 
     const approve = async (id: number, bill: Bill) => {
-        if (approvals[id]?.ap === 'run') {
-            return;
-        }
-        const startedAt = Date.now();
-        setApprovals((current) => ({ ...current, [id]: { ap: 'run', step: 0 } }));
-        [700, 1400, 2100, 2800].forEach((delay, index) => {
-            timers.current.push(
-                window.setTimeout(() => {
-                    setApprovals((current) => {
-                        const state = current[id];
-                        if (!state || state.ap !== 'run') {
-                            return current;
-                        }
-                        return { ...current, [id]: { ...state, step: index + 1 } };
-                    });
-                }, delay),
-            );
-        });
-        try {
-            const receipt = await payBillMutation.mutateAsync(bill.id);
-            const wait = Math.max(0, 3100 - (Date.now() - startedAt));
-            timers.current.push(
-                window.setTimeout(() => {
-                    setApprovals((current) => ({ ...current, [id]: { ap: 'done', step: 4, receipt } }));
-                    setToast(`${bill.name} paid by your agent`);
-                }, wait),
-            );
-        } catch (error) {
-            const wait = Math.max(0, 3100 - (Date.now() - startedAt));
-            timers.current.push(
-                window.setTimeout(() => {
-                    setApprovals((current) => ({
-                        ...current,
-                        [id]: { ap: 'ask', step: 0, error: error instanceof Error ? error.message : 'Payment failed.' },
-                    }));
-                    setToast(`${bill.name} was not paid`);
-                }, wait),
-            );
-        }
+        // The agent must sign with its own ML-DSA-65 key. That path is not wired
+        // yet, and the backend no longer signs on the user's behalf.
+        setApprovals((current) => ({
+            ...current,
+            [id]: { ap: 'ask', step: 0, error: `${bill.name}: the agent key is not provisioned yet, so nothing was signed.` },
+        }));
+        setToast(`${bill.name} was not paid`);
     };
 
     const renderCard = (message: Message) => {

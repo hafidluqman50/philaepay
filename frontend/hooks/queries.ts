@@ -6,7 +6,6 @@ import { signMerchantPayment } from '@/lib/chain';
 import type { QueryClient } from '@tanstack/react-query';
 import {
     createDecision,
-    createIntent,
     decide,
     getAccount,
     getActivity,
@@ -16,17 +15,12 @@ import {
     getReceipt,
     getSession,
     getStatement,
-    payBill,
     relayPayment,
     requestEmailCode,
     requestNonce,
-    revokeSession,
     walletLogin,
     runAnalyzer,
-    sendPayment,
-    sendToken,
     setAutopay,
-    submitPayment,
     verifyEmailCode,
 } from '@/lib/api';
 import type { Account, Receipt } from '@/lib/types';
@@ -40,7 +34,6 @@ export const queryKeys = {
     findings: (month: string) => ['findings', month] as const,
     payees: ['payees'] as const,
     receipt: (digest: string) => ['receipt', digest] as const,
-    intent: ['intent'] as const,
 };
 
 function refreshMoney(queryClient: QueryClient) {
@@ -126,58 +119,6 @@ export function useRunAnalyzer() {
     });
 }
 
-export function usePayBill() {
-    const queryClient = useQueryClient();
-    return useMutation({
-        mutationFn: (billId: string) => payBill(billId),
-        onSuccess: (receipt: Receipt) => {
-            queryClient.setQueryData(queryKeys.receipt(receipt.digest), receipt);
-            refreshMoney(queryClient);
-        },
-    });
-}
-
-export function useIntent(enabled: boolean) {
-    return useQuery({
-        queryKey: queryKeys.intent,
-        queryFn: createIntent,
-        enabled,
-        staleTime: 0,
-        gcTime: 0,
-    });
-}
-
-export function useSubmitPayment() {
-    const queryClient = useQueryClient();
-    return useMutation({
-        mutationFn: submitPayment,
-        onSuccess: (receipt: Receipt) => {
-            queryClient.setQueryData(queryKeys.receipt(receipt.digest), receipt);
-            void queryClient.invalidateQueries({ queryKey: ['intent'] });
-            refreshMoney(queryClient);
-        },
-    });
-}
-
-export function useSendPayment() {
-    const queryClient = useQueryClient();
-    return useMutation({
-        mutationFn: sendPayment,
-        onSuccess: (receipt: Receipt) => {
-            queryClient.setQueryData(queryKeys.receipt(receipt.digest), receipt);
-            refreshMoney(queryClient);
-        },
-    });
-}
-
-export function useSendToken() {
-    const queryClient = useQueryClient();
-    return useMutation({
-        mutationFn: ({ to, amount }: { to: string; amount: number }) => sendToken(to, amount),
-        onSuccess: () => refreshMoney(queryClient),
-    });
-}
-
 export function useRequestEmailCode() {
     return useMutation({ mutationFn: (email: string) => requestEmailCode(email) });
 }
@@ -201,16 +142,6 @@ export function useRestoreAccount() {
             return { token, address: account.address };
         },
         onSuccess: () => queryClient.removeQueries(),
-    });
-}
-
-export function useRevokeSession() {
-    const queryClient = useQueryClient();
-    return useMutation({
-        mutationFn: revokeSession,
-        onSuccess: () => {
-            void queryClient.invalidateQueries({ queryKey: queryKeys.session });
-        },
     });
 }
 

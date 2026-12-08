@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { getWalletSession } from '@/lib/wallet';
 import { Sheet } from '@/components/Overlay';
-import { useSendSelfPayment, useSendToken } from '@/hooks/queries';
+import { useSendSelfPayment } from '@/hooks/queries';
 import type { Receipt } from '@/lib/types';
 import { formatMicros } from './money';
 import type { PayeeTarget } from './payees';
@@ -28,13 +28,11 @@ const PayConfirmSheet = ({ open, onClose, payee, amount, balance, account }: Pay
     const [step, setStep] = useState(0);
     const [error, setError] = useState('');
     const [receipt, setReceipt] = useState<Receipt | null>(null);
-    const [sendTx, setSendTx] = useState('');
     const [password, setPassword] = useState('');
     const [needsPassword, setNeedsPassword] = useState(false);
     const timers = useRef<number[]>([]);
     const payeeKey = payee?.key ?? '';
     const merchantPayment = useSendSelfPayment();
-    const transfer = useSendToken();
 
     const stopTimers = () => {
         timers.current.forEach((id) => window.clearTimeout(id));
@@ -54,7 +52,6 @@ const PayConfirmSheet = ({ open, onClose, payee, amount, balance, account }: Pay
         setStep(0);
         setError('');
         setReceipt(null);
-        setSendTx('');
         setPassword('');
         setNeedsPassword(!getWalletSession());
         return stopTimers;
@@ -93,15 +90,6 @@ const PayConfirmSheet = ({ open, onClose, payee, amount, balance, account }: Pay
         later(() => setStep(2), 1700);
         later(() => setStep(3), 2600);
         try {
-            if (!isMerchant) {
-                const sent = await transfer.mutateAsync({ to: payee.to, amount });
-                later(() => {
-                    setSendTx(sent.txHash);
-                    setPhase('done');
-                }, Math.max(0, 2600 - (Date.now() - startedAt)));
-                return;
-            }
-
             const result = await merchantPayment.mutateAsync({
                 merchantId: payee.merchantId ?? 0,
                 to: payee.to,
@@ -202,9 +190,6 @@ const PayConfirmSheet = ({ open, onClose, payee, amount, balance, account }: Pay
                             <div className="text-center font-mono text-[12px] text-muted">
                                 Receipt {brief(receipt.digest)} · tx {brief(receipt.txHash)}
                             </div>
-                        ) : null}
-                        {!isMerchant && sendTx ? (
-                            <div className="text-center font-mono text-[12px] text-muted">tx {brief(sendTx)}</div>
                         ) : null}
                     </div>
                     {isMerchant && receipt ? (

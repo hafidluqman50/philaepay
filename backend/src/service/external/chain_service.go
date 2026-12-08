@@ -47,9 +47,6 @@ type Payment struct {
 type Client interface {
 	Balance(ctx context.Context, address string) (uint64, error)
 	Session(ctx context.Context, address string) (Session, error)
-	Pay(ctx context.Context, payment Payment) (string, error)
-	Send(ctx context.Context, to string, amount uint64) (string, error)
-	Revoke(ctx context.Context) (string, error)
 	Relay(ctx context.Context, payment RelayPayment) (string, error)
 	Merchant(ctx context.Context, merchantID uint64) (Merchant, error)
 }
@@ -134,89 +131,8 @@ func (client *RPCClient) Session(ctx context.Context, address string) (Session, 
 	return decodeSession(result, client.sessionKey)
 }
 
-func (client *RPCClient) Pay(ctx context.Context, payment Payment) (string, error) {
-	if client.rpcURL == "" || client.router == "" || client.eth == nil {
-		return "", ErrNotConfigured
-	}
-
-	account := common.HexToAddress(payment.Account)
-	if payment.Account == "" {
-		account = client.owner
-	}
-	if account != client.owner {
-		return "", fmt.Errorf("chain: no signing key for account %s", account.Hex())
-	}
-
-	role := RoleOwner
-	signer := client.owner
-	decisionHash := common.Hash{}
-	if payment.DecisionHash != "" {
-		role = RoleAgent
-		signer = common.HexToAddress(client.sessionKey)
-		decisionHash = common.HexToHash(payment.DecisionHash)
-	}
-
-	issuedAt := uint64(time.Now().Unix())
-	itemsHash := crypto.Keccak256Hash([]byte(fmt.Sprintf("items:%s:%s:%d", account.Hex(), payment.To, payment.MerchantID)))
-	receipt, err := receiptDigest(client.chainID, common.HexToAddress(client.router), new(big.Int).SetUint64(payment.MerchantID), account, common.HexToAddress(payment.To), new(big.Int).SetUint64(payment.Amount), payment.Category, itemsHash, issuedAt)
-	if err != nil {
-		return "", err
-	}
-
-	transaction := payCall{
-		Account: account, Signer: signer, MerchantID: new(big.Int).SetUint64(payment.MerchantID),
-		To: common.HexToAddress(payment.To), Amount: new(big.Int).SetUint64(payment.Amount),
-		Category: payment.Category, ItemsHash: itemsHash, IssuedAt: issuedAt,
-		ReceiptDigest: receipt, DecisionHash: decisionHash,
-		Nonce: big.NewInt(time.Now().UnixNano()), Deadline: issuedAt + 3600,
-	}
-
-	digest, err := payDigest(client.chainID, common.HexToAddress(client.router), transaction)
-	if err != nil {
-		return "", err
-	}
-
-	signature, err := client.signer.SignDigest(role, digest)
-	if err != nil {
-		return "", err
-	}
-
-	data, err := client.routerABI.Pack("pay", transaction, signature)
-	if err != nil {
-		return "", err
-	}
-
-	return client.sendLegacy(ctx, RoleRelayer, common.HexToAddress(client.router), data, 500_000)
-}
-
-func (client *RPCClient) Send(ctx context.Context, to string, amount uint64) (string, error) {
-	if client.rpcURL == "" || client.tusd8 == "" || client.eth == nil {
-		return "", ErrNotConfigured
-	}
-
-	data, err := client.tusd8ABI.Pack("transfer", common.HexToAddress(to), new(big.Int).SetUint64(amount))
-	if err != nil {
-		return "", err
-	}
-
-	return client.sendLegacy(ctx, RoleOwner, common.HexToAddress(client.tusd8), data, 100_000)
-}
-
-func (client *RPCClient) Revoke(ctx context.Context) (string, error) {
-	if client.rpcURL == "" || client.router == "" || client.eth == nil || client.sessionKey == "" {
-		return "", ErrNotConfigured
-	}
-
-	data, err := client.routerABI.Pack("revokeSession", common.HexToAddress(client.sessionKey))
-	if err != nil {
-		return "", err
-	}
-
-	return client.sendLegacy(ctx, RoleOwner, common.HexToAddress(client.router), data, 100_000)
-}
-
-func (client *RPCClient) sendLegacy(ctx context.Context, role Role, to common.Address, data []byte, gas uint64) (string, error) {
-	from, err := client.signer.Address(role)
+func (client *RPCClient) sendLegacy(ctx context.Context, to common.Address, data []byte, gas uint64) (string, error) {
+	from, err := client.signer.Address()
 	if err != nil {
 		return "", err
 	}
@@ -234,7 +150,7 @@ func (client *RPCClient) sendLegacy(ctx context.Context, role Role, to common.Ad
 	tx := types.NewTx(&types.LegacyTx{
 		Nonce: nonce, GasPrice: gasPrice, Gas: gas, To: &to, Value: big.NewInt(0), Data: data,
 	})
-	signed, err := client.signer.SignTransaction(role, tx)
+	signed, err := client.signer.SignTransaction(tx)
 	if err != nil {
 		return "", err
 	}
@@ -340,59 +256,43 @@ func decodeSession(result string, sessionKey string) (Session, error) {
 
 var _ Client = (*RPCClient)(nil)
 
-type PermitPayment struct {
-	Value    *big.Int `abi:"value"`
-	Deadline *big.Int `abi:"deadline"`
-	V        uint8    `abi:"v"`
-	R        [32]byte `abi:"r"`
-	S        [32]byte `abi:"s"`
-}
-
 type RelayPayment struct {
-	Account        string
-	Signer         string
-	MerchantID     uint64
-	To             string
-	Amount         uint64
-	Category       uint8
-	ItemsHash      string
-	IssuedAt       uint64
-	ReceiptDigest  string
-	DecisionHash   string
-	Nonce          string
-	Deadline       uint64
-	Signature      string
-	PermitValue    string
-	PermitDeadline uint64
-	PermitV        uint8
-	PermitR        string
-	PermitS        string
+	Account       string
+	Signer        string
+	MerchantID    uint64
+	To            string
+	Amount        uint64
+	Category      uint8
+	ItemsHash     string
+	IssuedAt      uint64
+	ReceiptDigest string
+	DecisionHash  string
+	Nonce         string
+	Deadline      uint64
+	Signature     string
 }
 
 func (client *RPCClient) Relay(ctx context.Context, payment RelayPayment) (string, error) {
-	if client.rpcURL == "" || client.router == "" || client.eth == nil {
+	if client.router == "" || client.eth == nil {
 		return "", ErrNotConfigured
 	}
-	merchantID := new(big.Int).SetUint64(payment.MerchantID)
-	amount := new(big.Int).SetUint64(payment.Amount)
+
 	nonce, ok := new(big.Int).SetString(payment.Nonce, 10)
 	if !ok {
 		return "", fmt.Errorf("relay: invalid nonce")
 	}
-	permitValue, ok := new(big.Int).SetString(payment.PermitValue, 10)
-	if !ok {
-		return "", fmt.Errorf("relay: invalid permit value")
-	}
+
 	signature, err := hex.DecodeString(strings.TrimPrefix(payment.Signature, "0x"))
-	if err != nil || len(signature) != 65 {
+	if err != nil || len(signature) == 0 {
 		return "", fmt.Errorf("relay: invalid signature")
 	}
+
 	pay := payCall{
 		Account:       common.HexToAddress(payment.Account),
-		Signer:        common.HexToAddress(payment.Signer),
-		MerchantID:    merchantID,
+		Signer:        common.HexToHash(payment.Signer),
+		MerchantID:    new(big.Int).SetUint64(payment.MerchantID),
 		To:            common.HexToAddress(payment.To),
-		Amount:        amount,
+		Amount:        new(big.Int).SetUint64(payment.Amount),
 		Category:      payment.Category,
 		ItemsHash:     common.HexToHash(payment.ItemsHash),
 		IssuedAt:      payment.IssuedAt,
@@ -401,15 +301,13 @@ func (client *RPCClient) Relay(ctx context.Context, payment RelayPayment) (strin
 		Nonce:         nonce,
 		Deadline:      payment.Deadline,
 	}
-	permit := PermitPayment{
-		Value: permitValue, Deadline: new(big.Int).SetUint64(payment.PermitDeadline),
-		V: payment.PermitV, R: common.HexToHash(payment.PermitR), S: common.HexToHash(payment.PermitS),
-	}
-	data, err := client.routerABI.Pack("payWithPermit", pay, signature, permit)
+
+	data, err := client.routerABI.Pack("pay", pay, signature)
 	if err != nil {
 		return "", err
 	}
-	return client.sendLegacy(ctx, RoleRelayer, common.HexToAddress(client.router), data, 800_000)
+
+	return client.sendLegacy(ctx, common.HexToAddress(client.router), data, 12_000_000)
 }
 
 type Merchant struct {
@@ -654,7 +552,7 @@ func (event TransferEvent) String() string {
 
 type payCall struct {
 	Account       common.Address `abi:"account"`
-	Signer        common.Address `abi:"signer"`
+	Signer        common.Hash    `abi:"signer"`
 	MerchantID    *big.Int       `abi:"merchantId"`
 	To            common.Address `abi:"to"`
 	Amount        *big.Int       `abi:"amount"`

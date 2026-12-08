@@ -6,7 +6,7 @@ import { Button } from '@/components/Button';
 import { Screen } from '@/components/Screen';
 import { Sheet, Toast } from '@/components/Overlay';
 import { useAuthGuard } from '@/hooks/useAuth';
-import { useBills, useRevokeSession, useSession, useStatement } from '@/hooks/queries';
+import { useBills, useSession, useStatement } from '@/hooks/queries';
 import { DEMO_MONTH, DEMO_NOW, formatAmount, relativeDays } from '@/lib/format';
 import type { Bill } from '@/lib/types';
 
@@ -39,7 +39,6 @@ export default function Agent() {
     const statement = useStatement(MONTH);
     const [toast, setToast] = useState('');
     const [revokeOpen, setRevokeOpen] = useState(false);
-    const revokeSession = useRevokeSession();
     const [revokeError, setRevokeError] = useState('');
 
     useEffect(() => {
@@ -146,18 +145,9 @@ export default function Agent() {
                     <div className="grid grid-cols-2 gap-8">
                         <Button onClick={() => setRevokeOpen(false)} tone="ghost">Cancel</Button>
                         <Button
-                            onClick={async () => {
-                                if (revokeSession.isPending) {
-                                    return;
-                                }
-                                setRevokeError('');
-                                try {
-                                    await revokeSession.mutateAsync();
-                                    setRevokeOpen(false);
-                                    setToast('Agent access revoked on Aevum.');
-                                } catch (reason) {
-                                    setRevokeError(reason instanceof Error ? reason.message : 'Could not revoke the session');
-                                }
+                            onClick={() => {
+                                setRevokeOpen(false);
+                                setToast('Revoking needs your own signature: sign a revoke grant from this device.');
                             }}
                         >
                             Revoke

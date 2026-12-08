@@ -136,64 +136,16 @@ export async function decide(decisionId: number, action: 'stop' | 'keep' | 'appr
     return request(`/agent/decisions/${decisionId}`, { method: 'POST', body: JSON.stringify({ action }) });
 }
 
-export async function payBill(billId: string): Promise<Receipt> {
-    return request('/agent/executor/pay', { method: 'POST', body: JSON.stringify({ billId }) });
-}
-
 export async function getReceipt(digest: string): Promise<Receipt> {
     return request(`/customer/receipts/${digest}`);
 }
 
-export async function createIntent(): Promise<Intent> {
-    return request('/customer/checkout/intent', { method: 'POST' });
-}
 
-export async function submitPayment(input: {
-    merchantId: number;
-    to: string;
-    amount: number;
-    category: number;
-    digest: string;
-}): Promise<Receipt> {
-    return request('/customer/checkout/submit', { method: 'POST', body: JSON.stringify(input) });
-}
 
-export async function sendPayment(input: {
-    merchantId: number;
-    to: string;
-    amount: number;
-    category: number;
-}): Promise<Receipt> {
-    if (input.merchantId === 1) {
-        const intent = await createIntent();
-        return submitPayment({
-            merchantId: intent.merchantId,
-            to: intent.to,
-            amount: input.amount > 0 ? input.amount : intent.amount,
-            category: intent.category,
-            digest: intent.digest,
-        });
-    }
-    return submitPayment({
-        merchantId: input.merchantId,
-        to: input.to,
-        amount: input.amount,
-        category: input.category,
-        digest: '',
-    });
-}
-
-export async function sendToken(to: string, amount: number): Promise<{ txHash: string }> {
-    return request('/customer/checkout/send', { method: 'POST', body: JSON.stringify({ to, amount }) });
-}
 
 export async function getPayees(): Promise<Payee[]> {
     const body = await request<{ items: Payee[] }>('/customer/payees');
     return body.items;
-}
-
-export async function revokeSession(): Promise<{ txHash: string }> {
-    return request('/agent/session/revoke', { method: 'POST' });
 }
 
 export async function logout(): Promise<void> {
