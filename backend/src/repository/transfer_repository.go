@@ -3,6 +3,8 @@ package repository
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -80,4 +82,28 @@ func (repository *TransferRepository) ListMissingReceipt(ctx context.Context, li
 		Find(&transfers).Error
 
 	return transfers, err
+}
+
+// SetReceiptBatch links many transfers to their receipts in one statement.
+func (repository *TransferRepository) SetReceiptBatch(ctx context.Context, digests map[uint]string) error {
+	if len(digests) == 0 {
+		return nil
+	}
+
+	ids := make([]uint, 0, len(digests))
+	values := make([]string, 0, len(digests))
+	args := make([]any, 0, len(digests)*2)
+	for id, digest := range digests {
+		ids = append(ids, id)
+		placeholders := fmt.Sprintf("($%d::bigint, $%d::text)", len(args)+1, len(args)+2)
+		values = append(values, placeholders)
+		args = append(args, id, digest)
+	}
+
+	query := fmt.Sprintf(
+		"UPDATE transfers SET receipt_digest = v.digest FROM (VALUES %s) AS v(id, digest) WHERE transfers.id = v.id",
+		strings.Join(values, ", "),
+	)
+
+	return repository.DB.WithContext(ctx).Exec(query, args...).Error
 }

@@ -50,3 +50,15 @@ func (repository *ReceiptRepository) FindByTxToAmount(ctx context.Context, txHas
 		Find(&receipts).Error
 	return receipts, err
 }
+
+// InsertIgnoreBatch writes many receipts in one statement; one round trip per
+// batch instead of one per receipt.
+func (repository *ReceiptRepository) InsertIgnoreBatch(ctx context.Context, receipts []model.Receipt) error {
+	if len(receipts) == 0 {
+		return nil
+	}
+
+	return repository.DB.WithContext(ctx).
+		Clauses(clause.OnConflict{DoNothing: true}).
+		CreateInBatches(&receipts, 200).Error
+}

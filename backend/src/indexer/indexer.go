@@ -291,6 +291,8 @@ func (indexer *Indexer) backfillReceipts(ctx context.Context) {
 		return
 	}
 
+	token := common.HexToAddress(indexer.Token)
+
 	for {
 		transfers, err := indexer.Transfers.ListMissingReceipt(ctx, 500)
 		if err != nil {
@@ -302,20 +304,53 @@ func (indexer *Indexer) backfillReceipts(ctx context.Context) {
 			return
 		}
 
+		receipts := make([]model.Receipt, 0, len(transfers))
+		links := make(map[uint]string, len(transfers))
+
 		for _, transfer := range transfers {
-			event := external.TransferEvent{
+			digest, digestErr := external.TransferReceiptDigest(
+				indexer.ChainID,
+				token,
+				common.HexToAddress(transfer.From),
+				common.HexToAddress(transfer.To),
+				new(big.Int).SetUint64(transfer.Amount),
+				transfer.BlockNumber,
+				uint32(transfer.LogIndex),
+			)
+			if digestErr != nil {
+				continue
+			}
+
+			receipts = append(receipts, model.Receipt{
+				Digest:      digest.Hex(),
+				UserID:      transfer.UserID,
 				TxHash:      transfer.TxHash,
-				LogIndex:    transfer.LogIndex,
 				BlockNumber: transfer.BlockNumber,
+				LogIndex:    transfer.LogIndex,
 				BlockTime:   transfer.BlockTime,
-				From:        transfer.From,
+				Account:     transfer.From,
+				Signer:      transfer.From,
 				To:          transfer.To,
 				Amount:      transfer.Amount,
-			}
-			if err := indexer.ensureTransferReceipt(ctx, transfer.UserID, transfer.ID, event); err != nil {
-				log.Printf("indexer: backfill %s: %v", transfer.TxHash, err)
-			}
+				IssuedAt:    transfer.BlockTime,
+				Status:      "verified",
+				Kind:        "transfer",
+			})
+			links[transfer.ID] = digest.Hex()
 		}
+
+		if err := indexer.Receipts.InsertIgnoreBatch(ctx, receipts); err != nil {
+			log.Printf("indexer: backfill insert: %v", err)
+
+			return
+		}
+		if err := indexer.Transfers.SetReceiptBatch(ctx, links); err != nil {
+			log.Printf("indexer: backfill link: %v", err)
+
+			return
+		}
+
+		log.Printf("indexer: backfilled %d transfer receipts", len(receipts))
 
 		if len(transfers) < 500 {
 			return
