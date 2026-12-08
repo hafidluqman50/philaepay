@@ -2,7 +2,8 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { english, generateMnemonic } from 'viem/accounts';
+import { english } from 'viem/accounts';
+import { generateMnemonic } from '@scure/bip39';
 import { Screen } from '@/components/Screen';
 import { CREATE_WORDS_KEY } from '@/lib/recovery';
 
@@ -11,7 +12,7 @@ export default function SeedStep() {
     const [words, setWords] = useState<string[]>([]);
 
     useEffect(() => {
-        const generated = generateMnemonic(english).split(' ');
+        const generated = generateMnemonic(english, 256).split(' ');
         setWords(generated);
         window.sessionStorage.setItem(CREATE_WORDS_KEY, JSON.stringify(generated));
     }, []);

@@ -5,16 +5,12 @@ import { useEffect, useState } from 'react';
 import { Button } from '@/components/Button';
 import { PasswordRules } from '@/components/PasswordRules';
 import { Screen } from '@/components/Screen';
-import { useRestoreAccount } from '@/hooks/queries';
-import { setToken } from '@/lib/api';
+import { createWallet } from '@/lib/onboard';
 import { passwordResult } from '@/lib/password';
-import { saveVault } from '@/lib/vault';
-import { setWalletSession } from '@/lib/wallet';
 import { PRIMARY_ACCOUNT_KEY, PRIMARY_ADDRESS_INDEX_KEY, PRIMARY_ADDRESS_KEY, RESTORE_ACCOUNT_KEY, RESTORE_ADDRESS_KEY, RESTORE_WORDS_KEY } from '@/lib/recovery';
 
 export default function RestoreStep() {
     const router = useRouter();
-    const restoreAccount = useRestoreAccount();
     const [password, setPassword] = useState('');
     const [confirm, setConfirm] = useState('');
     const [accepted, setAccepted] = useState(false);
@@ -22,7 +18,7 @@ export default function RestoreStep() {
     const [accountIndex, setAccountIndex] = useState(0);
     const [addressIndex, setAddressIndex] = useState(0);
     const [error, setError] = useState('');
-    const busy = restoreAccount.isPending;
+    const [busy, setBusy] = useState(false);
     const result = passwordResult(password);
     const matching = password.length > 0 && password === confirm;
     const ready = result.ok && matching && accepted;
@@ -40,7 +36,7 @@ export default function RestoreStep() {
             router.replace('/app/onboarding/import');
             return;
         }
-        if (!Array.isArray(parsed) || parsed.length !== 12 || !parsed.every((word) => typeof word === 'string')) {
+        if (!Array.isArray(parsed) || parsed.length !== 24 || !parsed.every((word) => typeof word === 'string')) {
             router.replace('/app/onboarding/import');
             return;
         }
@@ -54,21 +50,17 @@ export default function RestoreStep() {
             return;
         }
         setError('');
+        setBusy(true);
         try {
-            const body = await restoreAccount.mutateAsync({ words, accountIndex, addressIndex });
-            await saveVault({ password, words, address: body.address, accountIndex, addressIndex });
-            setToken(body.token);
-            window.localStorage.setItem('philaepay.address', body.address);
-            window.localStorage.setItem(PRIMARY_ADDRESS_KEY, body.address);
-            window.localStorage.setItem(PRIMARY_ACCOUNT_KEY, String(accountIndex));
-            window.localStorage.setItem(PRIMARY_ADDRESS_INDEX_KEY, String(addressIndex));
-            setWalletSession({ words, password, address: body.address, accountIndex, addressIndex });
+            await createWallet(words, password);
             window.sessionStorage.removeItem(RESTORE_WORDS_KEY);
             window.sessionStorage.removeItem(RESTORE_ACCOUNT_KEY);
             window.sessionStorage.removeItem(RESTORE_ADDRESS_KEY);
             router.push('/app/onboarding/ready');
         } catch (reason) {
             setError(reason instanceof Error ? reason.message : 'Could not restore the account');
+        } finally {
+            setBusy(false);
         }
     };
 

@@ -1,8 +1,10 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { mnemonicToAccount } from 'viem/accounts';
 import { signMerchantPayment } from '@/lib/chain';
+import { signMessage } from '@/lib/mldsa';
+import { hexToBytes } from '@/lib/mldsa';
+import { deployAccount as deployAccountApi } from '@/lib/api';
 import type { QueryClient } from '@tanstack/react-query';
 import {
     createDecision,
@@ -117,25 +119,33 @@ export function useRunAnalyzer() {
     });
 }
 
-export function useRestoreAccount() {
+export function useWalletLogin() {
     const queryClient = useQueryClient();
     return useMutation({
-        mutationFn: async ({ words, accountIndex, addressIndex }: { words: string[]; accountIndex: number; addressIndex: number }) => {
-            const account = mnemonicToAccount(words.join(' '), { accountIndex, addressIndex });
-            const { nonce } = await requestNonce(account.address);
-            const signature = await account.signMessage({ message: `philaepay:${nonce}` });
-            const token = await walletLogin(account.address, nonce, signature);
-            return { token, address: account.address };
+        mutationFn: async (wallet: { secretKey: string; publicKey: string; pkHash: string; address: string }) => {
+            const { nonce } = await requestNonce(wallet.address);
+            const signature = signMessage(
+                { publicKey: hexToBytes(wallet.publicKey), secretKey: hexToBytes(wallet.secretKey) },
+                `philaepay:${nonce}`,
+            );
+            const token = await walletLogin(wallet.address, nonce, signature, wallet.publicKey);
+            return { token, address: wallet.address };
         },
         onSuccess: () => queryClient.removeQueries(),
+    });
+}
+
+export function useDeployAccount() {
+    return useMutation({
+        mutationFn: (input: { pkHash: string; salt: string }) => deployAccountApi(input.pkHash, input.salt),
     });
 }
 
 export function useSendSelfPayment() {
     const queryClient = useQueryClient();
     return useMutation({
-        mutationFn: async (payment: { merchantId: number; to: string; amount: number; category: number; account: string; password?: string }) => {
-            const signed = await signMerchantPayment(payment, payment.password, payment.account);
+        mutationFn: async (payment: { merchantId: number; to: string; amount: number; category: number; password?: string }) => {
+            const signed = await signMerchantPayment(payment, payment.password);
             return relayPayment(signed);
         },
         onSuccess: (receipt: Receipt) => {

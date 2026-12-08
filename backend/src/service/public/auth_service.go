@@ -2,6 +2,7 @@ package public
 
 import (
 	"context"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ethereum/go-ethereum/accounts"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	apperror "philaepay/backend/src/app"
@@ -61,8 +61,16 @@ func (service *AuthService) RequestNonce(ctx context.Context, address string) (N
 	return NonceView{Nonce: nonce, IssuedAt: now}, nil
 }
 
-func (service *AuthService) WalletLogin(ctx context.Context, address string, nonce string, signature string) (TokenView, error) {
-	if !verifyWalletSignature(address, nonce, signature) {
+// WalletLogin accepts an ML-DSA-65 signature over the nonce and binds the caller
+// to the account's on-chain PK_HASH, so a signature cannot claim an address it
+// does not own.
+func (service *AuthService) WalletLogin(ctx context.Context, address string, nonce string, signature string, publicKey string) (TokenView, error) {
+	keyHash, err := service.Chain.AccountKeyHash(ctx, address)
+	if err != nil {
+		return TokenView{}, apperror.Error("auth: account is not deployed", http.StatusBadRequest, "account_missing", err)
+	}
+
+	if !verifyMlDsaSignature(publicKey, "philaepay:"+nonce, signature, keyHash) {
 		return TokenView{}, apperror.Error("auth: signature is invalid", http.StatusUnauthorized, "invalid_signature", nil)
 	}
 
@@ -88,30 +96,27 @@ func (service *AuthService) WalletLogin(ctx context.Context, address string, non
 	return TokenView{Token: token}, nil
 }
 
-func verifyWalletSignature(address string, nonce string, signature string) bool {
-	raw, err := hex.DecodeString(strings.TrimPrefix(signature, "0x"))
-	if err != nil || len(raw) != 65 {
+func verifyMlDsaSignature(publicKey string, message string, signature string, expectedKeyHash common.Hash) bool {
+	keyBytes, err := hex.DecodeString(strings.TrimPrefix(publicKey, "0x"))
+	if err != nil {
 		return false
 	}
 
-	if raw[64] >= 27 {
-		raw[64] -= 27
+	if crypto.Keccak256Hash(keyBytes) != expectedKeyHash {
+		return false
 	}
 
-	expected := common.HexToAddress(address)
-	messages := [][]byte{[]byte("philaepay:" + nonce), []byte(nonce)}
-	if decoded, decodeErr := hex.DecodeString(strings.TrimPrefix(nonce, "0x")); decodeErr == nil {
-		messages = append(messages, decoded)
+	sigBytes, err := hex.DecodeString(strings.TrimPrefix(signature, "0x"))
+	if err != nil {
+		return false
 	}
 
-	for _, message := range messages {
-		publicKey, recoverErr := crypto.SigToPub(accounts.TextHash(message), raw)
-		if recoverErr == nil && strings.EqualFold(crypto.PubkeyToAddress(*publicKey).Hex(), expected.Hex()) {
-			return true
-		}
+	public, err := mldsa.NewPublicKey(mldsa.MLDSA65(), keyBytes)
+	if err != nil {
+		return false
 	}
 
-	return false
+	return mldsa.Verify(public, []byte(message), sigBytes, nil) == nil
 }
 
 func (service *AuthService) issueToken(ctx context.Context, subject string, address string, userID uint) (string, error) {

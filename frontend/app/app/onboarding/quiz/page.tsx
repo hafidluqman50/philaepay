@@ -20,7 +20,7 @@ export default function QuizStep() {
         }
         try {
             const parsed = JSON.parse(raw);
-            if (!Array.isArray(parsed) || parsed.length !== 12 || !parsed.every((word) => typeof word === 'string')) {
+            if (!Array.isArray(parsed) || parsed.length !== 24 || !parsed.every((word) => typeof word === 'string')) {
                 router.replace('/app/onboarding/seed');
                 return;
             }

@@ -49,6 +49,8 @@ type Client interface {
 	Session(ctx context.Context, address string) (Session, error)
 	Relay(ctx context.Context, payment RelayPayment) (string, error)
 	Merchant(ctx context.Context, merchantID uint64) (Merchant, error)
+	AccountKeyHash(ctx context.Context, account string) (common.Hash, error)
+	DeployAccount(ctx context.Context, pkHash string, salt string) (string, error)
 }
 
 type RPCClient struct {
@@ -62,6 +64,9 @@ type RPCClient struct {
 	routerABI   abi.ABI
 	registryABI abi.ABI
 	registry    string
+	factory     string
+	factoryABI  abi.ABI
+	accountABI  abi.ABI
 	tusd8ABI    abi.ABI
 	eth         *ethclient.Client
 }
@@ -80,6 +85,9 @@ func NewClient(rpcURL string, router string, tusd8 string, sessionKey string) *R
 
 	client.routerABI, _ = loadABI(routerABIJSON)
 	client.registry = registryAddress()
+	client.factory = os.Getenv("FACTORY_ADDRESS")
+	client.factoryABI, _ = abi.JSON(strings.NewReader(factoryABIJSON))
+	client.accountABI, _ = abi.JSON(strings.NewReader(accountABIJSON))
 	client.registryABI, _ = abi.JSON(strings.NewReader(registryABIJSON))
 	client.tusd8ABI, _ = abi.JSON(strings.NewReader(`[
         {"type":"function","name":"transfer","inputs":[{"name":"to","type":"address"},{"name":"amount","type":"uint256"}],"outputs":[{"name":"","type":"bool"}]},
@@ -201,6 +209,12 @@ var routerABIJSON string
 //go:embed abi/MerchantRegistry.json
 var registryABIJSON string
 
+//go:embed abi/PhilaeAccountFactory.json
+var factoryABIJSON string
+
+//go:embed abi/PhilaeAccount.json
+var accountABIJSON string
+
 func loadABI(abiJSON string) (abi.ABI, error) {
 	return abi.JSON(strings.NewReader(abiJSON))
 }
@@ -316,6 +330,47 @@ type Merchant struct {
 	DefaultCategory uint8
 	CategoryMask    uint32
 	Active          bool
+}
+
+// AccountKeyHash reads PK_HASH from the account contract. It binds an address to
+// the ML-DSA key that owns it, so a signature alone cannot claim someone else's
+// account.
+func (client *RPCClient) AccountKeyHash(ctx context.Context, account string) (common.Hash, error) {
+	if client.eth == nil || len(client.accountABI.Methods) == 0 {
+		return common.Hash{}, ErrNotConfigured
+	}
+
+	data, err := client.accountABI.Pack("PK_HASH")
+	if err != nil {
+		return common.Hash{}, err
+	}
+
+	result, err := client.ethCall(ctx, account, data)
+	if err != nil {
+		return common.Hash{}, err
+	}
+
+	if len(result) < 66 {
+		return common.Hash{}, fmt.Errorf("chain: account has no code")
+	}
+
+	return common.HexToHash(result[:66]), nil
+}
+
+// DeployAccount creates the counterfactual account. The address depends only on
+// the key hash and the salt, so it is known before this runs and may already
+// hold tokens.
+func (client *RPCClient) DeployAccount(ctx context.Context, pkHash string, salt string) (string, error) {
+	if client.eth == nil || client.factory == "" || len(client.factoryABI.Methods) == 0 {
+		return "", ErrNotConfigured
+	}
+
+	data, err := client.factoryABI.Pack("createAccount", common.HexToHash(pkHash), common.HexToHash(salt))
+	if err != nil {
+		return "", err
+	}
+
+	return client.sendLegacy(ctx, common.HexToAddress(client.factory), data, 600_000)
 }
 
 func (client *RPCClient) Merchant(ctx context.Context, merchantID uint64) (Merchant, error) {

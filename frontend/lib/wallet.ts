@@ -1,9 +1,8 @@
 export type WalletSession = {
-    words: string[];
-    password: string;
+    secretKey: string;
+    publicKey: string;
+    pkHash: string;
     address: string;
-    accountIndex: number;
-    addressIndex: number;
 };
 
 let current: WalletSession | null = null;

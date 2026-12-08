@@ -65,12 +65,16 @@ export async function requestNonce(address: string): Promise<{ nonce: string; is
     return request('/public/auth/nonce', { method: 'POST', body: JSON.stringify({ address }) });
 }
 
-export async function walletLogin(address: string, nonce: string, signature: string): Promise<string> {
+export async function walletLogin(address: string, nonce: string, signature: string, publicKey: string): Promise<string> {
     const body = await request<{ token: string }>('/public/auth/wallet', {
         method: 'POST',
-        body: JSON.stringify({ address, nonce, signature }),
+        body: JSON.stringify({ address, nonce, signature, publicKey }),
     });
     return body.token;
+}
+
+export async function deployAccount(pkHash: string, salt: string): Promise<{ txHash: string }> {
+    return request('/public/account/deploy', { method: 'POST', body: JSON.stringify({ pkHash, salt }) });
 }
 
 

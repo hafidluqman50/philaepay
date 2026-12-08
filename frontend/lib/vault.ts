@@ -3,19 +3,22 @@ const ITERATIONS = 210_000;
 
 export type VaultMeta = {
     address: string;
-    accountIndex: number;
-    addressIndex: number;
+    pkHash: string;
+    salt: string;
 };
 
 type VaultRecord = VaultMeta & {
     version: number;
-    salt: string;
+    saltBytes: string;
     iv: string;
     data: string;
 };
 
-type VaultPayload = VaultMeta & {
+export type VaultPayload = VaultMeta & {
+    secretKey: string;
+    publicKey: string;
     words: string[];
+    accountIndex: number;
 };
 
 const encoder = new TextEncoder();
@@ -59,43 +62,44 @@ export function getVaultMeta(): VaultMeta | null {
     }
     try {
         const record = JSON.parse(raw) as VaultRecord;
-        if (!record.address || typeof record.accountIndex !== 'number' || typeof record.addressIndex !== 'number') {
+        if (!record.address || !record.pkHash || !record.salt) {
             return null;
         }
-        return { address: record.address, accountIndex: record.accountIndex, addressIndex: record.addressIndex };
+        return { address: record.address, pkHash: record.pkHash, salt: record.salt };
     } catch {
         return null;
     }
 }
 
-export async function saveVault(input: {
-    password: string;
-    words: string[];
-    address: string;
-    accountIndex: number;
-    addressIndex: number;
-}): Promise<void> {
+export async function saveVault(input: VaultPayload & { password: string }): Promise<void> {
     if (typeof window === 'undefined' || !crypto.subtle) {
         throw new Error('This device does not support secure storage.');
     }
-    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const saltBytes = crypto.getRandomValues(new Uint8Array(16));
     const iv = crypto.getRandomValues(new Uint8Array(12));
-    const key = await deriveKey(input.password, salt);
+    const key = await deriveKey(input.password, saltBytes);
     const payload: VaultPayload = {
+        secretKey: input.secretKey,
+        publicKey: input.publicKey,
         words: input.words,
-        address: input.address,
         accountIndex: input.accountIndex,
-        addressIndex: input.addressIndex,
+        address: input.address,
+        pkHash: input.pkHash,
+        salt: input.salt,
     };
-    const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv as BufferSource }, key, encoder.encode(JSON.stringify(payload)));
+    const encrypted = await crypto.subtle.encrypt(
+        { name: 'AES-GCM', iv: iv as BufferSource },
+        key,
+        encoder.encode(JSON.stringify(payload)),
+    );
     const record: VaultRecord = {
-        version: 1,
-        salt: toBase64(salt),
+        version: 2,
+        saltBytes: toBase64(saltBytes),
         iv: toBase64(iv),
         data: toBase64(new Uint8Array(encrypted)),
         address: input.address,
-        accountIndex: input.accountIndex,
-        addressIndex: input.addressIndex,
+        pkHash: input.pkHash,
+        salt: input.salt,
     };
     window.localStorage.setItem(VAULT_KEY, JSON.stringify(record));
 }
@@ -110,12 +114,16 @@ export async function openVault(password: string): Promise<VaultPayload | null> 
     }
     try {
         const record = JSON.parse(raw) as VaultRecord;
-        const salt = fromBase64(record.salt);
+        const saltBytes = fromBase64(record.saltBytes);
         const iv = fromBase64(record.iv);
-        const key = await deriveKey(password, salt);
-        const decrypted = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: iv as BufferSource }, key, fromBase64(record.data) as BufferSource);
+        const key = await deriveKey(password, saltBytes);
+        const decrypted = await crypto.subtle.decrypt(
+            { name: 'AES-GCM', iv: iv as BufferSource },
+            key,
+            fromBase64(record.data) as BufferSource,
+        );
         const payload = JSON.parse(decoder.decode(decrypted)) as VaultPayload;
-        if (!Array.isArray(payload.words) || payload.words.length !== 12) {
+        if (!payload.secretKey || !payload.publicKey || !payload.pkHash || !payload.address) {
             return null;
         }
         return payload;

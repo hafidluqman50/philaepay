@@ -95,7 +95,6 @@ const PayConfirmSheet = ({ open, onClose, payee, amount, balance, account }: Pay
                 to: payee.to,
                 amount,
                 category: payee.category,
-                account,
                 password,
             });
             later(() => {

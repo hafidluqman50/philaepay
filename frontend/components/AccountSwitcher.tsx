@@ -1,22 +1,21 @@
 'use client';
 
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useState } from 'react';
-import { mnemonicToAccount } from 'viem/accounts';
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/Button';
 import { Sheet } from '@/components/Overlay';
-import { useRestoreAccount } from '@/hooks/queries';
-import { setToken } from '@/lib/api';
+import { ADDRESS_KEY, loginWallet } from '@/lib/onboard';
 import { shortAddress } from '@/lib/format';
-import { PRIMARY_ACCOUNT_KEY, PRIMARY_ADDRESS_INDEX_KEY, PRIMARY_ADDRESS_KEY } from '@/lib/recovery';
 import { openVault, saveVault } from '@/lib/vault';
-import { getWalletSession, setWalletSession } from '@/lib/wallet';
+import { getWalletSession } from '@/lib/wallet';
+import { bytesToHex } from '@/lib/mldsa';
+import { walletFromWords, isDeployed } from '@/lib/account';
+import { deployAccount } from '@/lib/api';
 
 type Account = {
     label: string;
     address: string;
-    accountIndex: number;
-    addressIndex: number;
+    index: number;
 };
 
 export function AccountSwitcher({
@@ -30,40 +29,40 @@ export function AccountSwitcher({
     onClose: () => void;
     onSwitched: () => void;
 }) {
-    const login = useRestoreAccount();
     const queryClient = useQueryClient();
-    const [unlocked, setUnlocked] = useState<{ words: string[]; password: string } | null>(null);
+    const [words, setWords] = useState<string[] | null>(null);
+    const [vaultPassword, setVaultPassword] = useState('');
     const [password, setPassword] = useState('');
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
+    const [accounts, setAccounts] = useState<Account[]>([]);
+
+    const loadAccounts = async (secret: string) => {
+        const vault = await openVault(secret);
+        if (!vault) {
+            setError('Wrong password. Try again.');
+            return;
+        }
+
+        setWords(vault.words);
+        setVaultPassword(secret);
+
+        const next: Account[] = [];
+        for (let index = 0; index < 5; index += 1) {
+            const wallet = await walletFromWords(vault.words, index);
+            next.push({ label: `Account ${index + 1}`, address: wallet.address, index });
+        }
+        setAccounts(next);
+    };
 
     useEffect(() => {
         if (!open) {
             return;
         }
-        const session = getWalletSession();
-        if (session) {
-            setUnlocked({ words: session.words, password: session.password });
+        if (getWalletSession()) {
+            void loadAccounts('');
         }
     }, [open]);
-
-    const accounts = useMemo<Account[]>(() => {
-        if (!unlocked) {
-            return [];
-        }
-        const phrase = unlocked.words.join(' ');
-        const seen = new Set<string>();
-        const result: Account[] = [];
-        for (let index = 0; index < 5; index += 1) {
-            const address = mnemonicToAccount(phrase, { accountIndex: 0, addressIndex: index }).address;
-            if (seen.has(address.toLowerCase())) {
-                continue;
-            }
-            seen.add(address.toLowerCase());
-            result.push({ label: `Account ${index + 1}`, address, accountIndex: 0, addressIndex: index });
-        }
-        return result;
-    }, [unlocked]);
 
     const unlock = async () => {
         const vault = await openVault(password);
@@ -72,11 +71,11 @@ export function AccountSwitcher({
             return;
         }
         setError('');
-        setUnlocked({ words: vault.words, password });
+        await loadAccounts(password);
     };
 
     const choose = async (account: Account) => {
-        if (!unlocked || busy) {
+        if (!words || busy) {
             return;
         }
         if (account.address.toLowerCase() === currentAddress.toLowerCase()) {
@@ -86,30 +85,30 @@ export function AccountSwitcher({
         setBusy(true);
         setError('');
         try {
-            const body = await login.mutateAsync({
-                words: unlocked.words,
-                accountIndex: account.accountIndex,
-                addressIndex: account.addressIndex,
-            });
+            const wallet = await walletFromWords(words, account.index);
+            if (!(await isDeployed(wallet.address))) {
+                await deployAccount(wallet.pkHash, wallet.salt);
+            }
+
+            const secretKey = `0x${bytesToHex(wallet.key.secretKey)}`;
             await saveVault({
-                password: unlocked.password,
-                words: unlocked.words,
-                address: body.address,
-                accountIndex: account.accountIndex,
-                addressIndex: account.addressIndex,
+                password: vaultPassword,
+                words,
+                accountIndex: account.index,
+                secretKey,
+                publicKey: wallet.publicKey,
+                pkHash: wallet.pkHash,
+                salt: wallet.salt,
+                address: wallet.address,
             });
-            setToken(body.token);
-            window.localStorage.setItem('philaepay.address', body.address);
-            window.localStorage.setItem(PRIMARY_ADDRESS_KEY, body.address);
-            window.localStorage.setItem(PRIMARY_ACCOUNT_KEY, String(account.accountIndex));
-            window.localStorage.setItem(PRIMARY_ADDRESS_INDEX_KEY, String(account.addressIndex));
-            setWalletSession({
-                words: unlocked.words,
-                password: unlocked.password,
-                address: body.address,
-                accountIndex: account.accountIndex,
-                addressIndex: account.addressIndex,
+            await loginWallet({
+                secretKey,
+                publicKey: wallet.publicKey,
+                pkHash: wallet.pkHash,
+                address: wallet.address,
             });
+
+            window.localStorage.setItem(ADDRESS_KEY, wallet.address);
             await queryClient.refetchQueries();
             onSwitched();
             onClose();
@@ -123,47 +122,43 @@ export function AccountSwitcher({
     return (
         <Sheet open={open} onClose={onClose}>
             <div className="flex flex-col gap-12">
-                <div className="font-[600] text-[12px] uppercase tracking-[.6px] text-red-text">Switch account</div>
-                <div className="font-[300] text-[24px] leading-[1.25]">Choose your primary account</div>
-                {!unlocked ? (
-                    <div className="flex flex-col gap-10 rounded-card bg-surface px-16 py-16">
-                        <div className="text-[13px] leading-[1.5] text-muted">Enter the device password to unlock the accounts on this seed.</div>
+                <div className="font-[600] text-[12px] uppercase tracking-[.6px] text-muted">Switch account</div>
+                {accounts.length === 0 ? (
+                    <>
+                        <p className="text-[14px] leading-[1.5] text-muted">
+                            Enter your device password to list the accounts on this phrase.
+                        </p>
                         <input
-                            className="h-48 w-full rounded-input bg-canvas px-14 text-[16px]! font-[400]! text-ink outline-none"
+                            className="h-48 w-full rounded-input bg-surface px-14 text-[16px] text-ink outline-none"
                             onChange={(event) => setPassword(event.target.value)}
                             placeholder="Device password"
                             type="password"
                             value={password}
                         />
-                        <Button className="font-[600]! text-[14px]!" onClick={unlock} type="button">Unlock accounts</Button>
-                    </div>
+                        {error ? <div className="text-[13px] text-red-text">{error}</div> : null}
+                        <Button onClick={unlock} type="button">
+                            Unlock
+                        </Button>
+                    </>
                 ) : (
-                    <div className="rounded-card bg-surface px-16 py-16">
-                        <div className="flex flex-col">
-                            {accounts.map((account) => {
-                                const active = account.address.toLowerCase() === currentAddress.toLowerCase();
-                                return (
-                                    <button
-                                        key={account.address}
-                                        className={`flex items-center justify-between gap-10 border-b border-hairline px-2 py-12 text-left last:border-b-0 ${active ? 'text-ink' : 'text-soft'}`}
-                                        disabled={busy}
-                                        onClick={() => choose(account)}
-                                        type="button"
-                                    >
-                                        <span className="font-[600] text-[15px]">{account.label}</span>
-                                        <span className="flex items-center gap-10">
-                                            <span className="font-mono text-[12px]">{shortAddress(account.address)}</span>
-                                            <span className={`flex h-[16px] w-[16px] items-center justify-center rounded-pill ${active ? 'bg-red' : 'shadow-[inset_0_0_0_1px_#666]'}`}>
-                                                {active ? <span className="h-[6px] w-[6px] rounded-pill bg-white" /> : null}
-                                            </span>
-                                        </span>
-                                    </button>
-                                );
-                            })}
-                        </div>
+                    <div className="flex flex-col gap-8">
+                        {accounts.map((account) => (
+                            <button
+                                className={`flex items-center justify-between rounded-card bg-surface px-14 py-12 text-left transition ${
+                                    account.address.toLowerCase() === currentAddress.toLowerCase() ? 'ring-1 ring-red' : ''
+                                }`}
+                                disabled={busy}
+                                key={account.index}
+                                onClick={() => choose(account)}
+                                type="button"
+                            >
+                                <span className="font-[600] text-[14px]">{account.label}</span>
+                                <span className="font-mono text-[12px] text-muted">{shortAddress(account.address)}</span>
+                            </button>
+                        ))}
+                        {error ? <div className="text-[13px] text-red-text">{error}</div> : null}
                     </div>
                 )}
-                {error ? <div className="text-[13px] leading-[normal] text-red-text">{error}</div> : null}
             </div>
         </Sheet>
     );

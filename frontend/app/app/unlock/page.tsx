@@ -5,20 +5,18 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/Button';
 import { Screen } from '@/components/Screen';
-import { useRestoreAccount } from '@/hooks/queries';
-import { setToken } from '@/lib/api';
+import { loginWallet } from '@/lib/onboard';
 import { shortAddress } from '@/lib/format';
 import { getVaultMeta, openVault, type VaultMeta } from '@/lib/vault';
-import { setWalletSession } from '@/lib/wallet';
 
 export default function Unlock() {
     const router = useRouter();
-    const login = useRestoreAccount();
+    const [busy, setBusy] = useState(false);
     const [password, setPassword] = useState('');
     const [error, setError] = useState('');
     const [meta, setMeta] = useState<VaultMeta | null>(null);
     const [checked, setChecked] = useState(false);
-    const ready = password.length > 0 && !login.isPending;
+    const ready = password.length > 0 && !busy;
     const address = meta?.address ?? '';
 
     useEffect(() => {
@@ -41,18 +39,24 @@ export default function Unlock() {
             setError('Wrong password. Try again.');
             return;
         }
+        if (vault.address.toLowerCase() !== meta.address.toLowerCase()) {
+            setError('This password does not match the stored wallet.');
+            return;
+        }
+        setBusy(true);
         try {
-            const body = await login.mutateAsync({ words: vault.words, accountIndex: vault.accountIndex, addressIndex: vault.addressIndex });
-            if (body.address.toLowerCase() !== meta.address.toLowerCase()) {
-                setError('This password does not match the stored wallet.');
-                return;
-            }
-            setToken(body.token);
-            window.localStorage.setItem('philaepay.address', body.address);
-            setWalletSession({ words: vault.words, password, address: body.address, accountIndex: vault.accountIndex, addressIndex: vault.addressIndex });
+            await loginWallet({
+                secretKey: vault.secretKey,
+                publicKey: vault.publicKey,
+                pkHash: vault.pkHash,
+                address: vault.address,
+            });
+            window.localStorage.setItem('philaepay.address', vault.address);
             router.replace('/app/home');
         } catch (reason) {
             setError(reason instanceof Error ? reason.message : 'Could not unlock');
+        } finally {
+            setBusy(false);
         }
     };
 

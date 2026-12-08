@@ -14,6 +14,7 @@ func RegisterRoutes(rg *gin.RouterGroup, auth *repository.AuthRepository) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
 	})
 
+	rg.POST("/account/deploy", publichandler.DeployAccount)
 	rg.POST("/auth/nonce", publichandler.Nonce)
 	rg.POST("/auth/wallet", publichandler.WalletLogin)
 	rg.POST("/auth/logout", publichandler.Logout)

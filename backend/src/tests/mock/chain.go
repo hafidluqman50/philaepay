@@ -5,12 +5,15 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
+
 	"philaepay/backend/src/service/external"
 )
 
 type Chain struct {
-	mutex   sync.Mutex
-	balance uint64
+	mutex      sync.Mutex
+	balance    uint64
+	lastPkHash common.Hash
 }
 
 func NewChain() *Chain {
@@ -69,6 +72,14 @@ func (chain *Chain) Send(ctx context.Context, to string, amount uint64) (string,
 
 func (chain *Chain) Revoke(ctx context.Context) (string, error) {
 	return "0xmock-revoke", nil
+}
+
+func (chain *Chain) AccountKeyHash(ctx context.Context, account string) (common.Hash, error) {
+	return common.Hash{}, nil
+}
+
+func (chain *Chain) DeployAccount(ctx context.Context, pkHash string, salt string) (string, error) {
+	return "0xmock-deploy", nil
 }
 
 var _ external.Client = (*Chain)(nil)

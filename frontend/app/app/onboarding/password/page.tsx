@@ -5,16 +5,12 @@ import { useEffect, useState } from 'react';
 import { Button } from '@/components/Button';
 import { PasswordRules } from '@/components/PasswordRules';
 import { Screen } from '@/components/Screen';
-import { useRestoreAccount } from '@/hooks/queries';
-import { setToken } from '@/lib/api';
+import { createWallet } from '@/lib/onboard';
 import { passwordResult } from '@/lib/password';
-import { CREATE_WORDS_KEY, PRIMARY_ACCOUNT_KEY, PRIMARY_ADDRESS_INDEX_KEY, PRIMARY_ADDRESS_KEY } from '@/lib/recovery';
-import { saveVault } from '@/lib/vault';
-import { setWalletSession } from '@/lib/wallet';
+import { CREATE_WORDS_KEY } from '@/lib/recovery';
 
 export default function PasswordStep() {
     const router = useRouter();
-    const restoreAccount = useRestoreAccount();
     const [password, setPassword] = useState('');
     const [confirm, setConfirm] = useState('');
     const [accepted, setAccepted] = useState(false);
@@ -23,7 +19,7 @@ export default function PasswordStep() {
     const result = passwordResult(password);
     const matching = password.length > 0 && password === confirm;
     const ready = result.ok && matching && accepted && Boolean(words);
-    const busy = restoreAccount.isPending;
+    const [busy, setBusy] = useState(false);
 
     useEffect(() => {
         const raw = window.sessionStorage.getItem(CREATE_WORDS_KEY);
@@ -33,7 +29,7 @@ export default function PasswordStep() {
         }
         try {
             const parsed = JSON.parse(raw);
-            if (!Array.isArray(parsed) || parsed.length !== 12 || !parsed.every((word) => typeof word === 'string')) {
+            if (!Array.isArray(parsed) || parsed.length !== 24 || !parsed.every((word) => typeof word === 'string')) {
                 router.replace('/app/onboarding/seed');
                 return;
             }
@@ -48,19 +44,15 @@ export default function PasswordStep() {
             return;
         }
         setError('');
+        setBusy(true);
         try {
-            const body = await restoreAccount.mutateAsync({ words, accountIndex: 0, addressIndex: 0 });
-            await saveVault({ password, words, address: body.address, accountIndex: 0, addressIndex: 0 });
-            setToken(body.token);
-            window.localStorage.setItem('philaepay.address', body.address);
-            window.localStorage.setItem(PRIMARY_ADDRESS_KEY, body.address);
-            window.localStorage.setItem(PRIMARY_ACCOUNT_KEY, '0');
-            window.localStorage.setItem(PRIMARY_ADDRESS_INDEX_KEY, '0');
-            setWalletSession({ words, password, address: body.address, accountIndex: 0, addressIndex: 0 });
+            await createWallet(words, password);
             window.sessionStorage.removeItem(CREATE_WORDS_KEY);
             router.push('/app/onboarding/ready');
         } catch (reason) {
             setError(reason instanceof Error ? reason.message : 'Could not create the account');
+        } finally {
+            setBusy(false);
         }
     };
 
