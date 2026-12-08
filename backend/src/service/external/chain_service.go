@@ -2,7 +2,6 @@ package external
 
 import (
 	"context"
-	"crypto/ecdsa"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -57,20 +56,18 @@ type Client interface {
 }
 
 type RPCClient struct {
-	rpcURL         string
-	router         string
-	tusd8          string
-	sessionKey     string
-	owner          common.Address
-	ownerKey       *ecdsa.PrivateKey
-	sessionPrivate *ecdsa.PrivateKey
-	relayerKey     *ecdsa.PrivateKey
-	chainID        *big.Int
-	routerABI      abi.ABI
-	registryABI    abi.ABI
-	registry       string
-	tusd8ABI       abi.ABI
-	eth            *ethclient.Client
+	rpcURL      string
+	router      string
+	tusd8       string
+	sessionKey  string
+	owner       common.Address
+	signer      Signer
+	chainID     *big.Int
+	routerABI   abi.ABI
+	registryABI abi.ABI
+	registry    string
+	tusd8ABI    abi.ABI
+	eth         *ethclient.Client
 }
 
 func NewClient(rpcURL string, router string, tusd8 string, sessionKey string) *RPCClient {
@@ -83,9 +80,7 @@ func NewClient(rpcURL string, router string, tusd8 string, sessionKey string) *R
 		chainID:    big.NewInt(44005),
 	}
 
-	client.ownerKey, _ = privateKey("OWNER_PRIVATE_KEY")
-	client.sessionPrivate, _ = privateKey("SESSION_PRIVATE_KEY")
-	client.relayerKey, _ = privateKey("RELAYER_PRIVATE_KEY")
+	client.signer = NewSigner(client.chainID)
 
 	client.routerABI, _ = loadABI(envOr("ROUTER_ARTIFACT", "../smart-contract/out/PhilaePayRouter.sol/PhilaePayRouter.json"))
 	client.registry = registryAddress()
@@ -153,20 +148,13 @@ func (client *RPCClient) Pay(ctx context.Context, payment Payment) (string, erro
 		return "", fmt.Errorf("chain: no signing key for account %s", account.Hex())
 	}
 
-	signerKey := client.ownerKey
+	role := RoleOwner
 	signer := client.owner
 	decisionHash := common.Hash{}
 	if payment.DecisionHash != "" {
-		signerKey = client.sessionPrivate
+		role = RoleAgent
 		signer = common.HexToAddress(client.sessionKey)
 		decisionHash = common.HexToHash(payment.DecisionHash)
-	}
-
-	if signerKey == nil {
-		return "", ErrNotConfigured
-	}
-	if client.relayerKey == nil {
-		return "", ErrNotConfigured
 	}
 
 	issuedAt := uint64(time.Now().Unix())
@@ -189,22 +177,21 @@ func (client *RPCClient) Pay(ctx context.Context, payment Payment) (string, erro
 		return "", err
 	}
 
-	signature, err := crypto.Sign(digest.Bytes(), signerKey)
+	signature, err := client.signer.SignDigest(role, digest)
 	if err != nil {
 		return "", err
 	}
-	signature[64] += 27
 
 	data, err := client.routerABI.Pack("pay", transaction, signature)
 	if err != nil {
 		return "", err
 	}
 
-	return client.sendLegacy(ctx, client.relayerKey, common.HexToAddress(client.router), data, 500_000)
+	return client.sendLegacy(ctx, RoleRelayer, common.HexToAddress(client.router), data, 500_000)
 }
 
 func (client *RPCClient) Send(ctx context.Context, to string, amount uint64) (string, error) {
-	if client.rpcURL == "" || client.tusd8 == "" || client.eth == nil || client.ownerKey == nil {
+	if client.rpcURL == "" || client.tusd8 == "" || client.eth == nil {
 		return "", ErrNotConfigured
 	}
 
@@ -213,11 +200,11 @@ func (client *RPCClient) Send(ctx context.Context, to string, amount uint64) (st
 		return "", err
 	}
 
-	return client.sendLegacy(ctx, client.ownerKey, common.HexToAddress(client.tusd8), data, 100_000)
+	return client.sendLegacy(ctx, RoleOwner, common.HexToAddress(client.tusd8), data, 100_000)
 }
 
 func (client *RPCClient) Revoke(ctx context.Context) (string, error) {
-	if client.rpcURL == "" || client.router == "" || client.eth == nil || client.ownerKey == nil || client.sessionKey == "" {
+	if client.rpcURL == "" || client.router == "" || client.eth == nil || client.sessionKey == "" {
 		return "", ErrNotConfigured
 	}
 
@@ -226,11 +213,11 @@ func (client *RPCClient) Revoke(ctx context.Context) (string, error) {
 		return "", err
 	}
 
-	return client.sendLegacy(ctx, client.ownerKey, common.HexToAddress(client.router), data, 100_000)
+	return client.sendLegacy(ctx, RoleOwner, common.HexToAddress(client.router), data, 100_000)
 }
 
 func (client *RPCClient) Credit(ctx context.Context, address string, amount uint64) (string, error) {
-	if client.rpcURL == "" || client.tusd8 == "" || client.eth == nil || client.relayerKey == nil {
+	if client.rpcURL == "" || client.tusd8 == "" || client.eth == nil {
 		return "", ErrNotConfigured
 	}
 
@@ -239,11 +226,15 @@ func (client *RPCClient) Credit(ctx context.Context, address string, amount uint
 		return "", err
 	}
 
-	return client.sendLegacy(ctx, client.relayerKey, common.HexToAddress(client.tusd8), data, 100_000)
+	return client.sendLegacy(ctx, RoleRelayer, common.HexToAddress(client.tusd8), data, 100_000)
 }
 
-func (client *RPCClient) sendLegacy(ctx context.Context, key *ecdsa.PrivateKey, to common.Address, data []byte, gas uint64) (string, error) {
-	from := crypto.PubkeyToAddress(key.PublicKey)
+func (client *RPCClient) sendLegacy(ctx context.Context, role Role, to common.Address, data []byte, gas uint64) (string, error) {
+	from, err := client.signer.Address(role)
+	if err != nil {
+		return "", err
+	}
+
 	nonce, err := client.eth.PendingNonceAt(ctx, from)
 	if err != nil {
 		return "", err
@@ -257,7 +248,7 @@ func (client *RPCClient) sendLegacy(ctx context.Context, key *ecdsa.PrivateKey, 
 	tx := types.NewTx(&types.LegacyTx{
 		Nonce: nonce, GasPrice: gasPrice, Gas: gas, To: &to, Value: big.NewInt(0), Data: data,
 	})
-	signed, err := types.SignTx(tx, types.NewEIP155Signer(client.chainID), key)
+	signed, err := client.signer.SignTransaction(role, tx)
 	if err != nil {
 		return "", err
 	}
@@ -399,7 +390,7 @@ type RelayPayment struct {
 }
 
 func (client *RPCClient) Relay(ctx context.Context, payment RelayPayment) (string, error) {
-	if client.rpcURL == "" || client.router == "" || client.eth == nil || client.relayerKey == nil {
+	if client.rpcURL == "" || client.router == "" || client.eth == nil {
 		return "", ErrNotConfigured
 	}
 	merchantID := new(big.Int).SetUint64(payment.MerchantID)
@@ -438,7 +429,7 @@ func (client *RPCClient) Relay(ctx context.Context, payment RelayPayment) (strin
 	if err != nil {
 		return "", err
 	}
-	return client.sendLegacy(ctx, client.relayerKey, common.HexToAddress(client.router), data, 800_000)
+	return client.sendLegacy(ctx, RoleRelayer, common.HexToAddress(client.router), data, 800_000)
 }
 
 type Merchant struct {
@@ -770,15 +761,6 @@ func payDigest(chainID *big.Int, router common.Address, payment payCall) (common
 	payload := append([]byte{0x19, 0x01}, append(domain.Bytes(), crypto.Keccak256Hash(structPacked).Bytes()...)...)
 
 	return crypto.Keccak256Hash(payload), nil
-}
-
-func privateKey(name string) (*ecdsa.PrivateKey, error) {
-	value := strings.TrimPrefix(os.Getenv(name), "0x")
-	if value == "" {
-		return nil, fmt.Errorf("chain: %s is empty", name)
-	}
-
-	return crypto.HexToECDSA(value)
 }
 
 func envOr(name string, fallback string) string {

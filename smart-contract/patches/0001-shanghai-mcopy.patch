@@ -1,0 +1,18 @@
+diff --git a/src/MLDSA.sol b/src/MLDSA.sol
+index 6c90095..449fcb8 100644
+--- a/src/MLDSA.sol
++++ b/src/MLDSA.sol
+@@ -1511,7 +1511,12 @@ library MLDSA {
+         assembly ("memory-safe") {
+             last := add(ks, 0x320)
+             for { let o := 0 } lt(o, 0xc0) { o := add(o, 0x20) } { mstore(add(last, o), 0) }
+-            mcopy(last, src, len)
++            for { let i := 0 } lt(i, len) { i := add(i, 0x20) } {
++                let n := sub(len, i)
++                let chunk := mload(add(src, i))
++                if lt(n, 0x20) { chunk := and(chunk, not(sub(shl(mul(8, sub(0x20, n)), 1), 1))) }
++                mstore(add(last, i), chunk)
++            }
+             mstore8(add(last, len), 0x1f) // SHAKE domain separation + first pad bit
+             let fin := add(last, sub(rate, 1))
+             mstore8(fin, or(byte(0, mload(fin)), 0x80)) // last pad bit (may share the byte)
