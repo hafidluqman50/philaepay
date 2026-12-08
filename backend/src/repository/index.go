@@ -11,7 +11,6 @@ type Registry struct {
 	Decisions *DecisionRepository
 	Labels    *LabelRepository
 	Auth      *AuthRepository
-	Faucet    *FaucetRepository
 	Indexer   *IndexerRepository
 }
 
@@ -25,7 +24,6 @@ func NewRegistry(db *gorm.DB) *Registry {
 		Decisions: &DecisionRepository{DB: db},
 		Labels:    &LabelRepository{DB: db},
 		Auth:      &AuthRepository{DB: db},
-		Faucet:    &FaucetRepository{DB: db},
 		Indexer:   &IndexerRepository{DB: db},
 	}
 }

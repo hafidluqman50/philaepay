@@ -5,7 +5,6 @@ import { mnemonicToAccount } from 'viem/accounts';
 import { signMerchantPayment } from '@/lib/chain';
 import type { QueryClient } from '@tanstack/react-query';
 import {
-    claimFaucet,
     createDecision,
     createIntent,
     decide,
@@ -176,19 +175,6 @@ export function useSendToken() {
     return useMutation({
         mutationFn: ({ to, amount }: { to: string; amount: number }) => sendToken(to, amount),
         onSuccess: () => refreshMoney(queryClient),
-    });
-}
-
-export function useClaimFaucet() {
-    const queryClient = useQueryClient();
-    return useMutation({
-        mutationFn: claimFaucet,
-        onSuccess: (result) => {
-            queryClient.setQueryData<Account>(queryKeys.account, (current) =>
-                current ? { ...current, balance: current.balance + result.amount } : current,
-            );
-            refreshMoney(queryClient);
-        },
     });
 }
 

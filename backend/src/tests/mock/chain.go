@@ -68,36 +68,27 @@ func (chain *Chain) Send(ctx context.Context, to string, amount uint64) (string,
 }
 
 func (chain *Chain) Revoke(ctx context.Context) (string, error) {
-    return "0xmock-revoke", nil
-}
-
-func (chain *Chain) Credit(ctx context.Context, address string, amount uint64) (string, error) {
-	chain.mutex.Lock()
-	defer chain.mutex.Unlock()
-
-	chain.balance += amount
-
-	return "0xmock-credit", nil
+	return "0xmock-revoke", nil
 }
 
 var _ external.Client = (*Chain)(nil)
 
 func (chain *Chain) BlockNumber(ctx context.Context) (uint64, error) {
-    return 0, nil
+	return 0, nil
 }
 
 func (chain *Chain) TransferEvents(ctx context.Context, from uint64, to uint64) ([]external.TransferEvent, error) {
-    return nil, nil
+	return nil, nil
 }
 
 func (chain *Chain) ReceiptEvents(ctx context.Context, from uint64, to uint64) ([]external.ReceiptEvent, error) {
-    return nil, nil
+	return nil, nil
 }
 
 func (chain *Chain) Relay(ctx context.Context, payment external.RelayPayment) (string, error) {
-    return "0xmock-relay", nil
+	return "0xmock-relay", nil
 }
 
 func (chain *Chain) Merchant(ctx context.Context, merchantID uint64) (external.Merchant, error) {
-    return external.Merchant{MerchantID: merchantID, Active: true, DefaultCategory: 1, CategoryMask: 1}, nil
+	return external.Merchant{MerchantID: merchantID, Active: true, DefaultCategory: 1, CategoryMask: 1}, nil
 }

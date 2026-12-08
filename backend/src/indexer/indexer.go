@@ -14,15 +14,14 @@ import (
 const stateName = "transfers"
 
 type Indexer struct {
-	Chain           external.IndexerClient
-	Users           *repository.UserRepository
-	Transfers       *repository.TransferRepository
-	Receipts        *repository.ReceiptRepository
-	State           *repository.IndexerRepository
-	StartBlock      uint64
-	Chunk           uint64
-	Interval        time.Duration
-	FaucetAddresses map[string]bool
+	Chain      external.IndexerClient
+	Users      *repository.UserRepository
+	Transfers  *repository.TransferRepository
+	Receipts   *repository.ReceiptRepository
+	State      *repository.IndexerRepository
+	StartBlock uint64
+	Chunk      uint64
+	Interval   time.Duration
 }
 
 func (indexer *Indexer) Run(ctx context.Context) {
@@ -171,9 +170,6 @@ func (indexer *Indexer) Store(ctx context.Context, events []external.TransferEve
 		}
 
 		kind := "transfer"
-		if indexer.FaucetAddresses[lower(event.From)] {
-			kind = "topup"
-		}
 		transfer := model.Transfer{
 			UserID:      userID,
 			TxHash:      event.TxHash,

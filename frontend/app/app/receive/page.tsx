@@ -4,21 +4,17 @@ import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { Screen } from '@/components/Screen';
-import { Tag } from '@/components/Tag';
 import { Toast } from '@/components/Overlay';
 import { useAuthGuard } from '@/hooks/useAuth';
-import { useAccount, useClaimFaucet } from '@/hooks/queries';
+import { useAccount } from '@/hooks/queries';
 import { shortAddress } from '@/lib/format';
 
 export default function Receive() {
     const ready = useAuthGuard();
     const account = useAccount();
-    const faucetClaimMutation = useClaimFaucet();
     const [toast, setToast] = useState('');
     const [copied, setCopied] = useState(false);
-    const [faucetDone, setFaucetDone] = useState(false);
     const copiedTimer = useRef<number | null>(null);
-    const busy = faucetClaimMutation.isPending;
     const address = account.data?.address ?? '';
     const paymentUri = address ? `ethereum:${address}@44005` : 'philaepay:pay';
 
@@ -54,19 +50,6 @@ export default function Receive() {
             window.clearTimeout(copiedTimer.current);
         }
         copiedTimer.current = window.setTimeout(() => setCopied(false), 2000);
-    };
-
-    const faucetClaim = async () => {
-        if (faucetDone || busy) {
-            return;
-        }
-        try {
-            const result = await faucetClaimMutation.mutateAsync();
-            setFaucetDone(true);
-            setToast(`+${(result.amount / 1_000_000).toFixed(2)} tUSD8 received`);
-        } catch {
-            setToast('The faucet did not send. Try again once.');
-        }
     };
 
     return (
@@ -118,23 +101,6 @@ export default function Receive() {
 
                     <div className="text-[13px] leading-[1.45] text-muted">Aevum testnet only. Send tUSD8 here. Other networks or tokens will be lost.</div>
 
-                    <div className="flex flex-col gap-10 rounded-card bg-sheet p-16 shadow-[inset_0_0_0_1px_#303030]">
-                        <div className="flex items-center justify-between gap-12">
-                            <span className="font-[600] text-[16px]">Test money</span>
-                            <Tag>Testnet</Tag>
-                        </div>
-                        <div className="text-[14px] text-muted">Add test tUSD8 from the demo faucet. Once per address.</div>
-                        <button
-                            className="flex min-h-48 items-center justify-center gap-8 rounded-button bg-red px-16 font-[600] text-[14px] tracking-[.4px] text-white transition active:scale-[.97]"
-                            disabled={busy || faucetDone}
-                            onClick={faucetClaim}
-                            style={{ opacity: faucetDone ? 0.4 : 1 }}
-                            type="button"
-                        >
-                            {busy ? <span className="spin h-[14px] w-[14px] rounded-pill border-2 border-white/40 border-t-white" /> : null}
-                            {busy ? 'Sending…' : faucetDone ? 'Received' : 'Get test tUSD8'}
-                        </button>
-                    </div>
                 </div>
             </div>
         </Screen>

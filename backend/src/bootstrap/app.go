@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/postgres"
@@ -50,15 +49,11 @@ func Run() {
 	serviceRegistry := service.NewRegistry(service.Config{Repos: registry, Chain: chain})
 
 	if cfg.IndexerEnabled {
-		faucet := make(map[string]bool)
-		if cfg.FaucetAddress != "" {
-			faucet[strings.ToLower(cfg.FaucetAddress)] = true
-		}
 		worker := &indexer.Indexer{
 			Chain: chain, Users: registry.Users, Transfers: registry.Transfers,
 			Receipts: registry.Receipts, State: registry.Indexer,
 			StartBlock: cfg.IndexerStartBlock, Chunk: cfg.IndexerChunk,
-			Interval: cfg.IndexerInterval, FaucetAddresses: faucet,
+			Interval: cfg.IndexerInterval,
 		}
 		go worker.Run(context.Background())
 	}

@@ -16,7 +16,6 @@ type Config struct {
 	RPCURL               string
 	TUSD8Address         string
 	RouterAddress        string
-	FaucetAddress        string
 	IndexerEnabled       bool
 	IndexerStartBlock    uint64
 	IndexerChunk         uint64
@@ -34,7 +33,6 @@ func Load() Config {
 		RPCURL:               env("RPC_URL", "https://rpc-test.qday.info"),
 		TUSD8Address:         env("TUSD8_ADDRESS", "0x456569838f1d43009A91ebA4263147Afd7233483"),
 		RouterAddress:        env("ROUTER_ADDRESS", ""),
-		FaucetAddress:        env("FAUCET_ADDRESS", env("RELAYER_ADDRESS", "")),
 		IndexerEnabled:       envBool("INDEXER_ENABLED", true),
 		IndexerStartBlock:    envUint("INDEXER_START_BLOCK", 0),
 		IndexerChunk:         envUint("INDEXER_CHUNK", 1000),

@@ -183,11 +183,6 @@ export async function sendPayment(input: {
     });
 }
 
-export async function claimFaucet(): Promise<{ txHash: string; amount: number }> {
-    return request('/customer/onboarding/faucet', { method: 'POST' });
-}
-
-
 export async function sendToken(to: string, amount: number): Promise<{ txHash: string }> {
     return request('/customer/checkout/send', { method: 'POST', body: JSON.stringify({ to, amount }) });
 }

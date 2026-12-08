@@ -37,7 +37,7 @@ func NewRegistry(cfg Config) *Registry {
 		Checkout:  &customersvc.CheckoutService{Users: cfg.Repos.Users, Receipts: cfg.Repos.Receipts, Transfers: cfg.Repos.Transfers, Chain: cfg.Chain},
 		Payee:     &customersvc.PayeeService{Bills: cfg.Repos.Bills, Chain: cfg.Chain},
 		Receipt:   &customersvc.ReceiptService{Receipts: cfg.Repos.Receipts},
-		Auth:      &publicsvc.AuthService{Auth: cfg.Repos.Auth, Users: cfg.Repos.Users, Faucet: cfg.Repos.Faucet, Chain: cfg.Chain},
+		Auth:      &publicsvc.AuthService{Auth: cfg.Repos.Auth, Users: cfg.Repos.Users, Chain: cfg.Chain},
 		Session:   &agentsvc.SessionService{Chain: cfg.Chain},
 		Analyzer:  &agentsvc.AnalyzerService{Users: cfg.Repos.Users, Bills: cfg.Repos.Bills, Receipts: cfg.Repos.Receipts, Transfers: cfg.Repos.Transfers, Decisions: cfg.Repos.Decisions},
 		Decision:  &agentsvc.DecisionService{Users: cfg.Repos.Users, Decisions: cfg.Repos.Decisions, Bills: cfg.Repos.Bills},

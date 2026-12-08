@@ -2,8 +2,8 @@ package external
 
 import (
 	"context"
+	_ "embed"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
@@ -48,7 +48,6 @@ type Client interface {
 	Balance(ctx context.Context, address string) (uint64, error)
 	Session(ctx context.Context, address string) (Session, error)
 	Pay(ctx context.Context, payment Payment) (string, error)
-	Credit(ctx context.Context, address string, amount uint64) (string, error)
 	Send(ctx context.Context, to string, amount uint64) (string, error)
 	Revoke(ctx context.Context) (string, error)
 	Relay(ctx context.Context, payment RelayPayment) (string, error)
@@ -82,9 +81,9 @@ func NewClient(rpcURL string, router string, tusd8 string, sessionKey string) *R
 
 	client.signer = NewSigner(client.chainID)
 
-	client.routerABI, _ = loadABI(envOr("ROUTER_ARTIFACT", "../smart-contract/out/PhilaePayRouter.sol/PhilaePayRouter.json"))
+	client.routerABI, _ = loadABI(routerABIJSON)
 	client.registry = registryAddress()
-	client.registryABI, _ = loadRegistryABI("../smart-contract/out/MerchantRegistry.sol/MerchantRegistry.json")
+	client.registryABI, _ = abi.JSON(strings.NewReader(registryABIJSON))
 	client.tusd8ABI, _ = abi.JSON(strings.NewReader(`[
         {"type":"function","name":"transfer","inputs":[{"name":"to","type":"address"},{"name":"amount","type":"uint256"}],"outputs":[{"name":"","type":"bool"}]},
         {"type":"function","name":"balanceOf","inputs":[{"name":"account","type":"address"}],"outputs":[{"name":"","type":"uint256"}]}
@@ -216,19 +215,6 @@ func (client *RPCClient) Revoke(ctx context.Context) (string, error) {
 	return client.sendLegacy(ctx, RoleOwner, common.HexToAddress(client.router), data, 100_000)
 }
 
-func (client *RPCClient) Credit(ctx context.Context, address string, amount uint64) (string, error) {
-	if client.rpcURL == "" || client.tusd8 == "" || client.eth == nil {
-		return "", ErrNotConfigured
-	}
-
-	data, err := client.tusd8ABI.Pack("transfer", common.HexToAddress(address), new(big.Int).SetUint64(amount))
-	if err != nil {
-		return "", err
-	}
-
-	return client.sendLegacy(ctx, RoleRelayer, common.HexToAddress(client.tusd8), data, 100_000)
-}
-
 func (client *RPCClient) sendLegacy(ctx context.Context, role Role, to common.Address, data []byte, gas uint64) (string, error) {
 	from, err := client.signer.Address(role)
 	if err != nil {
@@ -293,20 +279,14 @@ func ethereumCall(to string, data []byte) ethereum.CallMsg {
 	return ethereum.CallMsg{To: &address, Data: data}
 }
 
-func loadABI(path string) (abi.ABI, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return abi.ABI{}, err
-	}
+//go:embed abi/PhilaePayRouter.json
+var routerABIJSON string
 
-	var artifact struct {
-		ABI json.RawMessage `json:"abi"`
-	}
-	if err := json.Unmarshal(data, &artifact); err != nil {
-		return abi.ABI{}, err
-	}
+//go:embed abi/MerchantRegistry.json
+var registryABIJSON string
 
-	return abi.JSON(strings.NewReader(string(artifact.ABI)))
+func loadABI(abiJSON string) (abi.ABI, error) {
+	return abi.JSON(strings.NewReader(abiJSON))
 }
 
 func decodeSession(result string, sessionKey string) (Session, error) {
@@ -480,13 +460,6 @@ func (client *RPCClient) Merchant(ctx context.Context, merchantID uint64) (Merch
 		MerchantID: merchantID, Payout: payout.Hex(),
 		DefaultCategory: defaultCategory, CategoryMask: mask, Active: active,
 	}, nil
-}
-
-func loadRegistryABI(path string) (abi.ABI, error) {
-	if strings.TrimSpace(path) == "" {
-		return abi.ABI{}, ErrNotConfigured
-	}
-	return loadABI(path)
 }
 
 func registryAddress() string {

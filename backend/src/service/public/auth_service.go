@@ -21,10 +21,9 @@ import (
 )
 
 type AuthService struct {
-	Auth   *repository.AuthRepository
-	Users  *repository.UserRepository
-	Faucet *repository.FaucetRepository
-	Chain  external.Client
+	Auth  *repository.AuthRepository
+	Users *repository.UserRepository
+	Chain external.Client
 }
 
 type NonceView struct {
@@ -38,11 +37,6 @@ type TokenView struct {
 
 type BindView struct {
 	Address string `json:"address"`
-}
-
-type FaucetView struct {
-	TxHash string `json:"txHash"`
-	Amount uint64 `json:"amount"`
 }
 
 func (service *AuthService) RequestEmailCode(ctx context.Context, email string) error {
@@ -197,43 +191,6 @@ func (service *AuthService) BindAddress(ctx context.Context, token string, email
 	}
 
 	return BindView{Address: address}, nil
-}
-
-func (service *AuthService) ClaimFaucet(ctx context.Context, token string) (FaucetView, error) {
-	session, found, err := service.Auth.ResolveToken(ctx, token, time.Now().UTC())
-	if err != nil {
-		return FaucetView{}, err
-	}
-
-	if !found || session.Address == "" {
-		return FaucetView{}, apperror.Error("auth: token required", http.StatusUnauthorized, "unauthorized", nil)
-	}
-
-	now := time.Now().UTC()
-	claim, claimed, err := service.Faucet.LastClaim(ctx, session.Address)
-	if err != nil {
-		return FaucetView{}, err
-	}
-
-	if claimed && now.Sub(claim.ClaimedAt) < 24*time.Hour {
-		return FaucetView{}, apperror.Error("faucet: already claimed today", http.StatusTooManyRequests, "rate_limited", nil)
-	}
-
-	if err := service.Faucet.Insert(ctx, model.FaucetClaim{
-		UserID:    session.UserID,
-		Address:   session.Address,
-		Amount:    100_000,
-		ClaimedAt: now,
-	}); err != nil {
-		return FaucetView{}, err
-	}
-
-	txHash, err := service.Chain.Credit(ctx, session.Address, 100_000)
-	if err != nil {
-		return FaucetView{}, err
-	}
-
-	return FaucetView{TxHash: txHash, Amount: 100_000}, nil
 }
 
 func (service *AuthService) issueToken(ctx context.Context, subject string, address string, userID uint) (string, error) {
