@@ -9,7 +9,7 @@
 
 | Version | Date | Change |
 |---|---|---|
-| 1.8 | 2026-12-09 | Owner decision: no `payment_label` file at all. The two handlers go into the existing `bills.go` and the two methods onto the existing `BillsService`, which already owns bills. §4, §5 and the reuse checks follow; no code changed. |
+| 1.8 | 2026-12-09 | Owner decision: no dedicated label file. The two handlers go into the existing `bills.go` and the two methods onto the existing `BillsService`, which already owns bills. §4, §5 and the reuse checks follow; no code changed. |
 | 1.7 | 2026-12-09 | Consistency pass over the decisions already made. §3.3 keys the label by `transfers.id`; §4 no longer lists label model/repository/service files and points the relay at the Transfer log; §5 uses `Transfer`/`TransferRepository` with no `PeriodEnd`; D-1 answers `transfers.id`. No code changed. |
 | 1.6 | 2026-12-09 | Owner correction: the relay reads the log from the receipt it already waits for, so `log_index` is always known at write time. The NULL placeholder and the partial index are gone; identity is `UNIQUE (tx_hash, log_index)` for every row. |
 | 1.5 | 2026-12-09 | Owner correction: the relay may write. The rule is one row per payment, not one writer. §3.0 replaces "indexer is the only writer" with the merge order: the relay inserts immediately after confirmation, the indexer completes the same row instead of inserting a second one, and the unique indexes make a duplicate impossible. |
