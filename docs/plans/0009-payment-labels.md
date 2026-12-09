@@ -9,7 +9,7 @@
 
 | Version | Date | Change |
 |---|---|---|
-| 1.3 | 2026-12-09 | Owner decision: no `prepaid`. A payment is either `recurring` or `one_time`; `period_end` is removed from the schema, the UI, the DoD and the open decisions. |
+| 1.3 | 2026-12-09 | Owner decision: a payment is either `recurring` or `one_time`; the prepaid kind is removed from the schema, the UI, the DoD and the open decisions. |
 | 1.2 | 2026-12-09 | Owner decision: no separate label table and no new repository. The label lives on the payment row, and the payment repository carries the two label methods. §3.2, §3.3, §3.4, §4, §5 and §2 follow. |
 | 1.1 | 2026-12-09 | Owner decision: one payments table, not `receipts` + `transfers`, and Supabase migrated too. §3.0 adds the schema, the merge rule for the two writers, the backfill and the rollback; D-1 resolves to the payment row id; §4 and §2 follow. |
 | 1.0 | 2026-12-09 | Initial plan. Moved here from `0007` §10.5, where it did not belong: this is a payments and bills feature, not an agent feature. |
@@ -18,7 +18,7 @@
 
 ## 1. Problem Statement
 
-A bill cannot be created today except by accepting a detected subscription (`POST /agent/subscriptions/accept`), and detection needs two verified receipts 20–45 days apart. A new account therefore has an empty Bills page and no way to fill it, while the owner already knows after the first payment whether it is monthly, prepaid, or one-time.
+A bill cannot be created today except by accepting a detected subscription (`POST /agent/subscriptions/accept`), and detection needs two verified receipts 20–45 days apart. A new account therefore has an empty Bills page and no way to fill it, while the owner already knows after the first payment whether it recurs or was a one-time purchase.
 
 Two things are missing:
 
@@ -176,7 +176,7 @@ frontend/
 
 Reuse check for every `[NEW]` file:
 
-- **`model/payment_label.go`** — read: `model/bill.go`, `model/receipt.go`. A label is not a bill: it describes the payment, and one bill is derived from it. Storing it on `bills` would lose the label of a `prepaid` or `one_time` payment, which has no bill.
+- **`model/payment_label.go`** — read: `model/bill.go`, `model/receipt.go`. A label is not a bill: it describes the payment, and one bill is derived from it. Storing it on `bills` would lose the label of a `one_time` payment, which has no bill.
 - **`payment_label_repository.go`** — read: `repository/bill_repository.go`, `receipt_repository.go`. Same GORM conventions; no generic helper exists for an upsert keyed by `(account, ref)`, and a label must be replaceable.
 - **`payment_label_service.go`** — read: `service/customer/bills_service.go`. Bills service only lists and toggles autopay; it has no creation path, and this plan deliberately does not add one there.
 - **`handlers/customer/payment_label.go`** — read: `handlers/customer/bills.go`. Same shape: parse, validate, one service call, map the error.
@@ -190,7 +190,6 @@ type Payment struct {
     // … the fields of §3.0 …
     LabelKind    *string    `gorm:"column:label_kind"`
     IntervalDays *int       `gorm:"column:interval_days"`
-    PeriodEnd    *time.Time `gorm:"column:period_end"`
     LabeledAt    *time.Time `gorm:"column:labeled_at"`
     LabelSource  *string    `gorm:"column:label_source"`
 }
@@ -201,7 +200,7 @@ func (repository *PaymentRepository) ClearLabel(ctx context.Context, id uint) (m
 
 // service
 type LabelInput struct {
-    Kind         string     // recurring | prepaid | one_time
+    Kind         string     // recurring | one_time
     IntervalDays int
     PeriodEnd    *time.Time
 }
@@ -237,7 +236,7 @@ payment row (receipt or transfer)
 cd backend && go test ./src/tests/... -run 'Label|Bill' -count=1
 ```
 
-Expected: recurring creates one bill with the right `next_due`; labelling twice yields one bill; relabel replaces terms; unlabel deletes the bill; prepaid creates none; a non-contract payee yields `payable: false`.
+Expected: recurring creates one bill with the right `next_due`; labelling twice yields one bill; relabel replaces terms; unlabel deletes the bill; one-time creates none; a non-contract payee yields `payable: false`.
 
 **Step 2 — endpoints**
 
