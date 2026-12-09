@@ -1611,4 +1611,4 @@ Reasoning is now grouped by role in the message: `thinking: [{role, text}]`, ren
 
 ### 10.5 Moved
 
-The billing side of this work lives in `0009-payment-labels.md`. It was appended here first and did not belong: labelling a payment and deriving a bill from it is a payments feature, not an agent feature.
+The billing side of this work lives in `0009-transfer-labels.md`. It was appended here first and did not belong: labelling a payment and deriving a bill from it is a payments feature, not an agent feature.
