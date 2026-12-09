@@ -2,13 +2,14 @@
 
 | | |
 |---|---|
-| **Version** | 1.1 |
+| **Version** | 1.2 |
 | **Status** | Draft for review |
 | **Date Created** | 2026-12-09 |
 | **Last Updated** | 2026-12-09 |
 
 | Version | Date | Change |
 |---|---|---|
+| 1.2 | 2026-12-09 | Owner decision: no separate label table and no new repository. The label lives on the payment row, and the payment repository carries the two label methods. §3.2, §3.3, §3.4, §4, §5 and §2 follow. |
 | 1.1 | 2026-12-09 | Owner decision: one payments table, not `receipts` + `transfers`, and Supabase migrated too. §3.0 adds the schema, the merge rule for the two writers, the backfill and the rollback; D-1 resolves to the payment row id; §4 and §2 follow. |
 | 1.0 | 2026-12-09 | Initial plan. Moved here from `0007` §10.5, where it did not belong: this is a payments and bills feature, not an agent feature. |
 
@@ -26,7 +27,7 @@ Two things are missing:
 ## 2. Definition of Done
 
 1. A `recurring` label on one payment produces exactly one bill with `next_due = paid_at + interval_days`, visible on Bills.
-2. Labelling the same payment twice produces one bill. Relabelling replaces the existing bill's terms instead of creating a second one. Deleting the label deletes the bill it created.
+2. Labelling the same payment twice produces one bill. Relabelling rewrites the same columns and replaces the existing bill's terms instead of creating a second one. Deleting the label clears the columns and deletes the bill.
 3. No endpoint and no UI exists that creates a bill without a payment reference.
 4. A `prepaid` label creates a subscription record with `period_end` and **no** bill, and never appears as a renewal.
 5. A `one_time` label creates nothing beyond the label itself.
@@ -66,7 +67,13 @@ CREATE TABLE payments (
     signer         TEXT,
     agent_id       TEXT,
     key_hash       TEXT,
-    status         TEXT        NOT NULL DEFAULT 'no_receipt'
+    status         TEXT        NOT NULL DEFAULT 'no_receipt',
+    -- the owner's label, on the payment itself
+    label_kind     TEXT,       -- recurring | prepaid | one_time, null = unlabelled
+    interval_days  INTEGER,    -- required when label_kind = recurring
+    period_end     TIMESTAMPTZ,-- required when label_kind = prepaid
+    labeled_at     TIMESTAMPTZ,
+    label_source   TEXT        -- 'owner'
 );
 CREATE UNIQUE INDEX payments_tx ON payments (tx_hash, log_index);
 CREATE UNIQUE INDEX payments_digest ON payments (receipt_digest) WHERE receipt_digest IS NOT NULL;
@@ -102,37 +109,38 @@ The owner labels a **payment**. A recurring label creates a bill. Nothing else c
 
 ### 3.2 Model
 
-```text
-payment_labels
-  id, account
-  payment_id     -- FK to payments.id, the one stable reference
-  payee, merchant_id?, amount, paid_at
-  kind           -- 'recurring' | 'prepaid' | 'one_time'
-  interval_days  -- required for recurring (1..366)
-  period_end     -- required for prepaid
-  source         -- 'owner'
-  unique (account, payment_id)
-```
+There is no label table. The label is five columns on the payment row:
 
-| Label | Produces | Payable by the agent |
-|---|---|---|
-| `recurring`, interval N | one bill: `next_due = paid_at + N days`, `interval_days = N`, `source = owner` | yes, when due and the payee is a smart account |
-| `prepaid`, period end E | a subscription record with `period_end = E`; no bill, no renewal | no payment to make |
-| `one_time` | nothing beyond the label | no |
+| Column | Meaning |
+|---|---|
+| `label_kind` | `recurring`, `prepaid`, `one_time`, or null for unlabelled |
+| `interval_days` | required when `recurring` (1..366) |
+| `period_end` | required when `prepaid` |
+| `labeled_at` | when the owner decided |
+| `label_source` | `owner`; a detection accept writes the same value |
+
+| Label | Produces |
+|---|---|
+| `recurring`, interval N | one bill: `next_due = paid_at + N days`, `interval_days = N` |
+| `prepaid`, period end E | no bill; the payment carries `period_end` |
+| `one_time` | no bill |
+| null | nothing; an unlabelled payment is just a payment |
+
+One payment row therefore answers both questions — what happened on chain, and what the owner says it means — without a join.
 
 ### 3.3 Endpoints
 
 ```text
-POST   /customer/payments/:ref/label   { kind, intervalDays?, periodEnd? }
-DELETE /customer/payments/:ref/label
-GET    /customer/payments/labels
+POST   /customer/payments/:id/label   { kind, intervalDays?, periodEnd? }
+DELETE /customer/payments/:id/label
+GET    /customer/payments?label=recurring
 ```
 
-`POST` is idempotent on `(account, ref)`. `DELETE` removes the label and the bill it created, so a wrong label is repairable instead of permanent.
+`:id` is `payments.id`. `POST` is idempotent: labelling the same payment twice leaves one label and one bill. `DELETE` clears the five columns and deletes the bill the label created, so a wrong label is repairable instead of permanent.
 
 ### 3.4 Interaction with detection
 
-The detector may propose a candidate. Accepting it writes a `payment_labels` row with `source: owner` through this same endpoint, not a parallel path. Detection never writes a label by itself and never changes a `kind`, `interval_days` or `next_due` the owner set.
+The detector may propose a candidate. Accepting it writes the label columns on the payment row through this same endpoint, not a parallel path. Detection never writes a label by itself and never changes a `kind`, `interval_days` or `next_due` the owner set.
 
 ### 3.5 Payee rule
 
@@ -149,17 +157,14 @@ backend/
 ├── src/model/payment.go                                [NEW] Payment (the merged row)
 ├── src/model/receipt.go                                [DELETE] superseded by payments
 ├── src/model/transfer.go                               [DELETE] superseded by payments
-├── src/repository/payment_repository.go                [NEW] Upsert, ListBetween, ListByAccount, FindByDigest
+├── src/repository/payment_repository.go                [NEW] Upsert, ListBetween, ListByAccount, FindByDigest, SetLabel, ClearLabel
 ├── src/repository/receipt_repository.go                [DELETE] folded into PaymentRepository
 ├── src/repository/transfer_repository.go               [DELETE] folded into PaymentRepository
 ├── src/service/indexer/*                               [MODIFY] writes payments, upsert-only, never overwrites attestation
 ├── src/service/customer/{statement,activity,receipt,payee}_service.go [MODIFY] read payments
 ├── src/service/customer/relay_service.go               [MODIFY] insert canonical row from the ReceiptPaid log
 ├── src/bootstrap/migrate.go                            [MODIFY] create payments, backfill, cutover guard
-├── src/model/payment_label.go                          [NEW] PaymentLabel
-├── src/repository/payment_label_repository.go          [NEW] FindByRef, ListByAccount, Upsert, Delete
-├── src/service/customer/payment_label_service.go       [NEW] Label, Unlabel, List
-├── src/http/handlers/customer/payment_label.go         [NEW] Label, Unlabel, Labels
+├── src/http/handlers/customer/payment_label.go         [NEW] Label, Unlabel (thin: parse, one service call)
 ├── src/http/routes/customer/router.go                  [MODIFY] three routes
 └── src/bootstrap/migrate.go                            [MODIFY] table + unique index
 
@@ -183,32 +188,29 @@ Reuse check for every `[NEW]` file:
 ## 5. Code Shape
 
 ```go
-// model
-type PaymentLabel struct {
-    ID           uint      `gorm:"primaryKey"`
-    Account      string    `gorm:"column:account;index"`
-    Ref          string    `gorm:"column:ref;index"`
-    Payee        string    `gorm:"column:pay_to"`
-    MerchantID   uint64    `gorm:"column:merchant_id"`
-    Amount       uint64    `gorm:"column:amount"`
-    PaidAt       time.Time `gorm:"column:paid_at"`
-    Kind         string    `gorm:"column:kind"`
-    IntervalDays int       `gorm:"column:interval_days"`
+// model: the label is part of the payment row
+type Payment struct {
+    // … the fields of §3.0 …
+    LabelKind    *string    `gorm:"column:label_kind"`
+    IntervalDays *int       `gorm:"column:interval_days"`
     PeriodEnd    *time.Time `gorm:"column:period_end"`
-    Source       string    `gorm:"column:source"`
+    LabeledAt    *time.Time `gorm:"column:labeled_at"`
+    LabelSource  *string    `gorm:"column:label_source"`
 }
+
+// repository: no new repository, two methods on the existing one
+func (repository *PaymentRepository) SetLabel(ctx context.Context, id uint, label LabelFields) (model.Payment, error)
+func (repository *PaymentRepository) ClearLabel(ctx context.Context, id uint) (model.Payment, error)
 
 // service
 type LabelInput struct {
-    Ref          string
     Kind         string     // recurring | prepaid | one_time
     IntervalDays int
     PeriodEnd    *time.Time
 }
 
-func (service *LabelService) Label(ctx context.Context, account string, input LabelInput) (LabelView, error)
-func (service *LabelService) Unlabel(ctx context.Context, account string, ref string) error
-func (service *LabelService) List(ctx context.Context, account string) ([]LabelView, error)
+func (service *PaymentService) Label(ctx context.Context, account string, paymentID uint, input LabelInput) (PaymentView, error)
+func (service *PaymentService) Unlabel(ctx context.Context, account string, paymentID uint) error
 ```
 
 `Label` resolves the payment it refers to (receipt by digest, or transfer by `txHash:logIndex`), rejects a ref that does not belong to the account, validates `kind`, then in one transaction upserts the label and — only for `recurring` — upserts the derived bill keyed by the label id. `Unlabel` deletes both. No code path creates a bill without a label.
