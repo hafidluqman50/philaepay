@@ -2,13 +2,14 @@
 
 | | |
 |---|---|
-| **Version** | 1.0 |
+| **Version** | 1.1 |
 | **Status** | Draft for review |
 | **Date Created** | 2026-12-09 |
 | **Last Updated** | 2026-12-09 |
 
 | Version | Date | Change |
 |---|---|---|
+| 1.1 | 2026-12-09 | Owner decision: one payments table, not `receipts` + `transfers`, and Supabase migrated too. §3.0 adds the schema, the merge rule for the two writers, the backfill and the rollback; D-1 resolves to the payment row id; §4 and §2 follow. |
 | 1.0 | 2026-12-09 | Initial plan. Moved here from `0007` §10.5, where it did not belong: this is a payments and bills feature, not an agent feature. |
 
 ---
@@ -30,9 +31,70 @@ Two things are missing:
 4. A `prepaid` label creates a subscription record with `period_end` and **no** bill, and never appears as a renewal.
 5. A `one_time` label creates nothing beyond the label itself.
 6. A label whose payee has no contract code is stored, and its bill is marked `payable: false`; no pay action is offered for it.
-7. `go test ./...`, `npx tsc --noEmit` and `npx next build` pass, and the new tests cover the cases above.
+7. One on-chain payment yields exactly one `payments` row, whether the relay wrote it first, the indexer did, or both did.
+8. The indexer never overwrites an attestation column; asserted by a test that runs the indexer upsert over a relay-written row.
+9. Statement, activity and receipts read only `payments`; the merge and dedupe code is deleted.
+10. The Supabase backfill matches the pre-migration statement counts per account, or the cutover does not happen.
+11. `go test ./...`, `npx tsc --noEmit` and `npx next build` pass, and the new tests cover the cases above.
 
 ## 3. Feature Description
+
+### 3.0 One payments table
+
+Today a single on-chain payment can exist twice: `transfers` (written by the indexer from `Transfer` logs) and `receipts` (written by the relay for a router payment), joined only by `transfer.receipt_digest`. Statement merges and deduplicates them, which already produced a double-count once. A label needs one stable reference, so the two become one.
+
+```sql
+CREATE TABLE payments (
+    id             BIGSERIAL PRIMARY KEY,
+    user_id        BIGINT      NOT NULL,
+    account        TEXT        NOT NULL,          -- the smart account
+    tx_hash        TEXT        NOT NULL,
+    log_index      INTEGER     NOT NULL,
+    block_number   BIGINT      NOT NULL,
+    block_time     TIMESTAMPTZ NOT NULL,
+    from_address   TEXT        NOT NULL,
+    to_address     TEXT        NOT NULL,
+    amount         BIGINT      NOT NULL,
+    kind           TEXT        NOT NULL,          -- payment | transfer | topup
+    -- router attestation, null for a plain transfer
+    receipt_digest TEXT,
+    merchant_id    BIGINT,
+    category       SMALLINT,
+    items_hash     TEXT,
+    issued_at      TIMESTAMPTZ,
+    decision_hash  TEXT,
+    signer         TEXT,
+    agent_id       TEXT,
+    key_hash       TEXT,
+    status         TEXT        NOT NULL DEFAULT 'no_receipt'
+);
+CREATE UNIQUE INDEX payments_tx ON payments (tx_hash, log_index);
+CREATE UNIQUE INDEX payments_digest ON payments (receipt_digest) WHERE receipt_digest IS NOT NULL;
+CREATE INDEX payments_account_time ON payments (account, block_time DESC);
+CREATE INDEX payments_to_time ON payments (to_address, block_time DESC);
+CREATE INDEX payments_merchant ON payments (merchant_id) WHERE merchant_id IS NOT NULL;
+```
+
+**Two writers, one row.** The relay parses the `ReceiptPaid` log from the transaction receipt it already waits for, so it knows `(tx_hash, log_index)` and inserts the canonical row with the attestation fields. The indexer upserts on the same key and may only fill columns that are still null — it must never overwrite `receipt_digest`, `merchant_id`, `category`, `decision_hash`, `issued_at`, `signer`, `agent_id` or `status`. A plain transfer has no attestation; the indexer creates the row with `kind='transfer'` and `status='no_receipt'`.
+
+```sql
+INSERT INTO payments (…) VALUES (…)
+ON CONFLICT (tx_hash, log_index) DO UPDATE
+SET from_address = COALESCE(payments.from_address, EXCLUDED.from_address),
+    to_address   = COALESCE(payments.to_address,   EXCLUDED.to_address),
+    amount       = COALESCE(payments.amount,       EXCLUDED.amount),
+    kind         = CASE WHEN payments.kind = '' THEN EXCLUDED.kind ELSE payments.kind END;
+```
+
+**Backfill and cutover, in this order.**
+
+1. Create `payments` and the indexes.
+2. Backfill from `transfers`, then `UPDATE … FROM receipts` joined on `(tx_hash, log_index)`, filling the attestation columns and setting `kind='payment'`.
+3. Compare counts per account and per month against the current statement output; a mismatch stops the cutover.
+4. Point statement, activity, payees, receipts and bills at `payments`; delete the merge and dedupe code paths.
+5. Keep `receipts` and `transfers` as read-only tables for one release as a rollback path, then drop them.
+
+**Supabase.** The same migration runs there through the application's `bootstrap.Migrate` (deterministic SQL, not dashboard edits), on the session pooler connection. Because production has real rows, step 3 is mandatory before step 5: if the backfill counts disagree, the old tables stay and the release is not cut.
 
 ### 3.1 The rule
 
@@ -43,13 +105,13 @@ The owner labels a **payment**. A recurring label creates a bill. Nothing else c
 ```text
 payment_labels
   id, account
-  ref            -- receipt digest where one exists, else tx hash + log index
+  payment_id     -- FK to payments.id, the one stable reference
   payee, merchant_id?, amount, paid_at
   kind           -- 'recurring' | 'prepaid' | 'one_time'
   interval_days  -- required for recurring (1..366)
   period_end     -- required for prepaid
   source         -- 'owner'
-  unique (account, ref)
+  unique (account, payment_id)
 ```
 
 | Label | Produces | Payable by the agent |
@@ -84,6 +146,16 @@ Bills lists only bills derived from recurring labels. Subscriptions lists labels
 
 ```text
 backend/
+├── src/model/payment.go                                [NEW] Payment (the merged row)
+├── src/model/receipt.go                                [DELETE] superseded by payments
+├── src/model/transfer.go                               [DELETE] superseded by payments
+├── src/repository/payment_repository.go                [NEW] Upsert, ListBetween, ListByAccount, FindByDigest
+├── src/repository/receipt_repository.go                [DELETE] folded into PaymentRepository
+├── src/repository/transfer_repository.go               [DELETE] folded into PaymentRepository
+├── src/service/indexer/*                               [MODIFY] writes payments, upsert-only, never overwrites attestation
+├── src/service/customer/{statement,activity,receipt,payee}_service.go [MODIFY] read payments
+├── src/service/customer/relay_service.go               [MODIFY] insert canonical row from the ReceiptPaid log
+├── src/bootstrap/migrate.go                            [MODIFY] create payments, backfill, cutover guard
 ├── src/model/payment_label.go                          [NEW] PaymentLabel
 ├── src/repository/payment_label_repository.go          [NEW] FindByRef, ListByAccount, Upsert, Delete
 ├── src/service/customer/payment_label_service.go       [NEW] Label, Unlabel, List
@@ -190,6 +262,6 @@ cd frontend && npx tsc --noEmit && npx next build
 
 | ID | Decision | Blocks | Proposal |
 |---|---|---|---|
-| D-1 | What identifies a payment: receipt digest, or `txHash:logIndex` for a plain transfer | `ref` format, indexes | Use the digest when a receipt exists, otherwise `txHash:logIndex`. One `ref` column, documented in the API. |
+| D-1 | What identifies a payment | `ref` format, indexes | **Resolved by §3.0: the `payments.id`.** A label stores `payment_id`; the digest and the tx hash stay available on the row. |
 | D-2 | Relabel: replace the existing terms, or refuse and require unlabel first | the POST contract | Replace. A wrong label should be one action to fix. |
 | D-3 | Should a `prepaid` label create a bill with `next_due = period_end` so it appears in Bills? | Bills view | No. A prepaid subscription has no next charge; showing it as a bill invites the agent to pay twice. |
