@@ -2,13 +2,14 @@
 
 | | |
 |---|---|
-| **Version** | 1.2 |
+| **Version** | 1.3 |
 | **Status** | Draft for review |
 | **Date Created** | 2026-12-09 |
 | **Last Updated** | 2026-12-09 |
 
 | Version | Date | Change |
 |---|---|---|
+| 1.3 | 2026-12-09 | Owner decision: no `prepaid`. A payment is either `recurring` or `one_time`; `period_end` is removed from the schema, the UI, the DoD and the open decisions. |
 | 1.2 | 2026-12-09 | Owner decision: no separate label table and no new repository. The label lives on the payment row, and the payment repository carries the two label methods. §3.2, §3.3, §3.4, §4, §5 and §2 follow. |
 | 1.1 | 2026-12-09 | Owner decision: one payments table, not `receipts` + `transfers`, and Supabase migrated too. §3.0 adds the schema, the merge rule for the two writers, the backfill and the rollback; D-1 resolves to the payment row id; §4 and §2 follow. |
 | 1.0 | 2026-12-09 | Initial plan. Moved here from `0007` §10.5, where it did not belong: this is a payments and bills feature, not an agent feature. |
@@ -29,14 +30,13 @@ Two things are missing:
 1. A `recurring` label on one payment produces exactly one bill with `next_due = paid_at + interval_days`, visible on Bills.
 2. Labelling the same payment twice produces one bill. Relabelling rewrites the same columns and replaces the existing bill's terms instead of creating a second one. Deleting the label clears the columns and deletes the bill.
 3. No endpoint and no UI exists that creates a bill without a payment reference.
-4. A `prepaid` label creates a subscription record with `period_end` and **no** bill, and never appears as a renewal.
-5. A `one_time` label creates nothing beyond the label itself.
-6. A label whose payee has no contract code is stored, and its bill is marked `payable: false`; no pay action is offered for it.
-7. One on-chain payment yields exactly one `payments` row, whether the relay wrote it first, the indexer did, or both did.
-8. The indexer never overwrites an attestation column; asserted by a test that runs the indexer upsert over a relay-written row.
-9. Statement, activity and receipts read only `payments`; the merge and dedupe code is deleted.
-10. The Supabase backfill matches the pre-migration statement counts per account, or the cutover does not happen.
-11. `go test ./...`, `npx tsc --noEmit` and `npx next build` pass, and the new tests cover the cases above.
+4. A `one_time` label creates nothing beyond the label itself.
+5. A label whose payee has no contract code is stored, and its bill is marked `payable: false`; no pay action is offered for it.
+6. One on-chain payment yields exactly one `payments` row, whether the relay wrote it first, the indexer did, or both did.
+7. The indexer never overwrites an attestation column; asserted by a test that runs the indexer upsert over a relay-written row.
+8. Statement, activity and receipts read only `payments`; the merge and dedupe code is deleted.
+9. The Supabase backfill matches the pre-migration statement counts per account, or the cutover does not happen.
+10. `go test ./...`, `npx tsc --noEmit` and `npx next build` pass, and the new tests cover the cases above.
 
 ## 3. Feature Description
 
@@ -69,9 +69,8 @@ CREATE TABLE payments (
     key_hash       TEXT,
     status         TEXT        NOT NULL DEFAULT 'no_receipt',
     -- the owner's label, on the payment itself
-    label_kind     TEXT,       -- recurring | prepaid | one_time, null = unlabelled
+    label_kind     TEXT,       -- recurring | one_time, null = unlabelled
     interval_days  INTEGER,    -- required when label_kind = recurring
-    period_end     TIMESTAMPTZ,-- required when label_kind = prepaid
     labeled_at     TIMESTAMPTZ,
     label_source   TEXT        -- 'owner'
 );
@@ -113,16 +112,14 @@ There is no label table. The label is five columns on the payment row:
 
 | Column | Meaning |
 |---|---|
-| `label_kind` | `recurring`, `prepaid`, `one_time`, or null for unlabelled |
+| `label_kind` | `recurring`, `one_time`, or null for unlabelled |
 | `interval_days` | required when `recurring` (1..366) |
-| `period_end` | required when `prepaid` |
 | `labeled_at` | when the owner decided |
 | `label_source` | `owner`; a detection accept writes the same value |
 
 | Label | Produces |
 |---|---|
 | `recurring`, interval N | one bill: `next_due = paid_at + N days`, `interval_days = N` |
-| `prepaid`, period end E | no bill; the payment carries `period_end` |
 | `one_time` | no bill |
 | null | nothing; an unlabelled payment is just a payment |
 
@@ -131,12 +128,12 @@ One payment row therefore answers both questions — what happened on chain, and
 ### 3.3 Endpoints
 
 ```text
-POST   /customer/payments/:id/label   { kind, intervalDays?, periodEnd? }
+POST   /customer/payments/:id/label   { kind, intervalDays? }
 DELETE /customer/payments/:id/label
 GET    /customer/payments?label=recurring
 ```
 
-`:id` is `payments.id`. `POST` is idempotent: labelling the same payment twice leaves one label and one bill. `DELETE` clears the five columns and deletes the bill the label created, so a wrong label is repairable instead of permanent.
+`:id` is `payments.id`. `POST` is idempotent: labelling the same payment twice leaves one label and one bill. `DELETE` clears the columns and deletes the bill the label created, so a wrong label is repairable instead of permanent.
 
 ### 3.4 Interaction with detection
 
@@ -148,7 +145,7 @@ A labelled payment whose payee has no contract code is stored, but its bill carr
 
 ### 3.6 Where it appears
 
-Bills lists only bills derived from recurring labels. Subscriptions lists labels of kind `recurring` and `prepaid`, with the usage column reading "no usage data" unless an attestation exists.
+Bills lists only bills derived from recurring labels. Subscriptions lists payments labelled `recurring`, with the usage column reading "no usage data" unless an attestation exists.
 
 ## 4. Impacted Files
 
@@ -217,7 +214,7 @@ func (service *PaymentService) Unlabel(ctx context.Context, account string, paym
 
 ## 6. UI/UX Changes
 
-- Every payment row in Statement (and activity) gets one more action: **Label**. It opens a sheet with three choices: "Monthly", "Every N days", "One payment until a date", "One-time".
+- Every payment row in Statement (and activity) gets one more action: **Label**. The sheet offers two choices: **Recurring** (with the interval) or **One-time**.
 - Choosing a recurring interval shows exactly what will be created: "A bill of 3 tUSD8 on 8 Jan, then every 30 days".
 - A payee that is not a smart account shows a plain warning in the sheet before saving: "Saved, but the agent cannot pay this address."
 - Bills shows derived bills only; Subscriptions filters labels.
@@ -228,7 +225,6 @@ func (service *PaymentService) Unlabel(ctx context.Context, account string, paym
 payment row (receipt or transfer)
    └── Label → kind?
         ├── recurring(N)  → label + bill(next_due = paid_at + N)
-        ├── prepaid(E)    → label only (period_end = E)
         └── one_time      → label only
    └── Unlabel → delete label + its bill
 ```
@@ -266,4 +262,3 @@ cd frontend && npx tsc --noEmit && npx next build
 |---|---|---|---|
 | D-1 | What identifies a payment | `ref` format, indexes | **Resolved by §3.0: the `payments.id`.** A label stores `payment_id`; the digest and the tx hash stay available on the row. |
 | D-2 | Relabel: replace the existing terms, or refuse and require unlabel first | the POST contract | Replace. A wrong label should be one action to fix. |
-| D-3 | Should a `prepaid` label create a bill with `next_due = period_end` so it appears in Bills? | Bills view | No. A prepaid subscription has no next charge; showing it as a bill invites the agent to pay twice. |
