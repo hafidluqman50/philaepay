@@ -188,7 +188,7 @@ export default function Home() {
                         >
                             <DebitCard balance={data.balance} address={data.address} variant="main" />
                             <DebitCard session={session.data ?? undefined} variant="agent" />
-                            <DebitCard variant="physical" />
+                            <DebitCard address={account.data?.address ?? ''} variant="physical" />
                         </div>
                         <div className="mt-6 flex justify-center gap-6">
                             {[0, 1, 2].map((index) => (
