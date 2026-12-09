@@ -2,13 +2,14 @@
 
 | | |
 |---|---|
-| **Version** | 1.3 |
+| **Version** | 1.4 |
 | **Status** | Draft for review |
 | **Date Created** | 2026-12-09 |
 | **Last Updated** | 2026-12-09 |
 
 | Version | Date | Change |
 |---|---|---|
+| 1.4 | 2026-12-09 | Owner decision, planned and not yet implemented: the one table is `transfers`, not a new `payments` table, and there is no new repository. The indexer is the only writer of rows; the relay only returns a view; `ReceiptRepository` is deleted and a receipt becomes `transfer.Receipt()`. No code is written until this version is approved. |
 | 1.3 | 2026-12-09 | Owner decision: a payment is either `recurring` or `one_time`; the prepaid kind is removed from the schema, the UI, the DoD and the open decisions. |
 | 1.2 | 2026-12-09 | Owner decision: no separate label table and no new repository. The label lives on the payment row, and the payment repository carries the two label methods. §3.2, §3.3, §3.4, §4, §5 and §2 follow. |
 | 1.1 | 2026-12-09 | Owner decision: one payments table, not `receipts` + `transfers`, and Supabase migrated too. §3.0 adds the schema, the merge rule for the two writers, the backfill and the rollback; D-1 resolves to the payment row id; §4 and §2 follow. |
@@ -40,67 +41,25 @@ Two things are missing:
 
 ## 3. Feature Description
 
-### 3.0 One payments table
+### 3.0 One table: `transfers`
 
-Today a single on-chain payment can exist twice: `transfers` (written by the indexer from `Transfer` logs) and `receipts` (written by the relay for a router payment), joined only by `transfer.receipt_digest`. Statement merges and deduplicates them, which already produced a double-count once. A label needs one stable reference, so the two become one.
-
-```sql
-CREATE TABLE payments (
-    id             BIGSERIAL PRIMARY KEY,
-    user_id        BIGINT      NOT NULL,
-    account        TEXT        NOT NULL,          -- the smart account
-    tx_hash        TEXT        NOT NULL,
-    log_index      INTEGER     NOT NULL,
-    block_number   BIGINT      NOT NULL,
-    block_time     TIMESTAMPTZ NOT NULL,
-    from_address   TEXT        NOT NULL,
-    to_address     TEXT        NOT NULL,
-    amount         BIGINT      NOT NULL,
-    kind           TEXT        NOT NULL,          -- payment | transfer | topup
-    -- router attestation, null for a plain transfer
-    receipt_digest TEXT,
-    merchant_id    BIGINT,
-    category       SMALLINT,
-    items_hash     TEXT,
-    issued_at      TIMESTAMPTZ,
-    decision_hash  TEXT,
-    signer         TEXT,
-    agent_id       TEXT,
-    key_hash       TEXT,
-    status         TEXT        NOT NULL DEFAULT 'no_receipt',
-    -- the owner's label, on the payment itself
-    label_kind     TEXT,       -- recurring | one_time, null = unlabelled
-    interval_days  INTEGER,    -- required when label_kind = recurring
-    labeled_at     TIMESTAMPTZ,
-    label_source   TEXT        -- 'owner'
-);
-CREATE UNIQUE INDEX payments_tx ON payments (tx_hash, log_index);
-CREATE UNIQUE INDEX payments_digest ON payments (receipt_digest) WHERE receipt_digest IS NOT NULL;
-CREATE INDEX payments_account_time ON payments (account, block_time DESC);
-CREATE INDEX payments_to_time ON payments (to_address, block_time DESC);
-CREATE INDEX payments_merchant ON payments (merchant_id) WHERE merchant_id IS NOT NULL;
-```
-
-**Two writers, one row.** The relay parses the `ReceiptPaid` log from the transaction receipt it already waits for, so it knows `(tx_hash, log_index)` and inserts the canonical row with the attestation fields. The indexer upserts on the same key and may only fill columns that are still null — it must never overwrite `receipt_digest`, `merchant_id`, `category`, `decision_hash`, `issued_at`, `signer`, `agent_id` or `status`. A plain transfer has no attestation; the indexer creates the row with `kind='transfer'` and `status='no_receipt'`.
+`receipts` and `transfers` described the same on-chain payment twice and the statement had to merge them. `transfers` is now the only row, and the router attestation is a set of nullable columns on it:
 
 ```sql
-INSERT INTO payments (…) VALUES (…)
-ON CONFLICT (tx_hash, log_index) DO UPDATE
-SET from_address = COALESCE(payments.from_address, EXCLUDED.from_address),
-    to_address   = COALESCE(payments.to_address,   EXCLUDED.to_address),
-    amount       = COALESCE(payments.amount,       EXCLUDED.amount),
-    kind         = CASE WHEN payments.kind = '' THEN EXCLUDED.kind ELSE payments.kind END;
+ALTER TABLE transfers
+    ADD COLUMN account TEXT, merchant_id BIGINT, category SMALLINT,
+    ADD COLUMN items_hash TEXT, issued_at TIMESTAMPTZ, decision_hash TEXT,
+    ADD COLUMN signer TEXT, agent_id TEXT, key_hash TEXT,
+    ADD COLUMN status TEXT NOT NULL DEFAULT 'no_receipt',
+    ADD COLUMN label_kind TEXT, interval_days INTEGER, labeled_at TIMESTAMPTZ, label_source TEXT;
+CREATE UNIQUE INDEX transfers_digest ON transfers (receipt_digest) WHERE receipt_digest IS NOT NULL;
 ```
 
-**Backfill and cutover, in this order.**
+`receipt_digest` already existed. A plain transfer keeps it null and `status='no_receipt'`; a router payment gets the attestation filled in.
 
-1. Create `payments` and the indexes.
-2. Backfill from `transfers`, then `UPDATE … FROM receipts` joined on `(tx_hash, log_index)`, filling the attestation columns and setting `kind='payment'`.
-3. Compare counts per account and per month against the current statement output; a mismatch stops the cutover.
-4. Point statement, activity, payees, receipts and bills at `payments`; delete the merge and dedupe code paths.
-5. Keep `receipts` and `transfers` as read-only tables for one release as a rollback path, then drop them.
+**One writer.** The indexer reads both logs of a transaction — the `Transfer` log and the `ReceiptPaid` log — and writes exactly one row: transfers are stored first, then the attestation is attached to the matching row by `(tx_hash, from, to, amount)`. The relay writes nothing and only returns the view, which is what removed the double-count at its root. `UpsertAttestation` is the single function allowed to write those columns.
 
-**Supabase.** The same migration runs there through the application's `bootstrap.Migrate` (deterministic SQL, not dashboard edits), on the session pooler connection. Because production has real rows, step 3 is mandatory before step 5: if the backfill counts disagree, the old tables stay and the release is not cut.
+**Backfill.** `bootstrap.Migrate` copies the old `receipts` rows onto their transfers (`UPDATE … FROM receipts` matched on tx hash, recipient and amount, guarded by `receipt_digest IS NULL`) before the unique index is created. The `receipts` table is left in place as a rollback path for one release and is no longer read or written by the application.
 
 ### 3.1 The rule
 
@@ -151,12 +110,10 @@ Bills lists only bills derived from recurring labels. Subscriptions lists paymen
 
 ```text
 backend/
-├── src/model/payment.go                                [NEW] Payment (the merged row)
-├── src/model/receipt.go                                [DELETE] superseded by payments
-├── src/model/transfer.go                               [DELETE] superseded by payments
-├── src/repository/payment_repository.go                [NEW] Upsert, ListBetween, ListByAccount, FindByDigest, SetLabel, ClearLabel
-├── src/repository/receipt_repository.go                [DELETE] folded into PaymentRepository
-├── src/repository/transfer_repository.go               [DELETE] folded into PaymentRepository
+├── src/model/transfer.go                               [MODIFY] attestation + label columns, Receipt() view
+├── src/model/receipt.go                                [KEEP] API view only, no table writes
+├── src/repository/transfer_repository.go               [MODIFY] UpsertAttestation, GetByDigest, ListReceipts, SetLabel, ClearLabel
+├── src/repository/receipt_repository.go                [DELETE] done
 ├── src/service/indexer/*                               [MODIFY] writes payments, upsert-only, never overwrites attestation
 ├── src/service/customer/{statement,activity,receipt,payee}_service.go [MODIFY] read payments
 ├── src/service/customer/relay_service.go               [MODIFY] insert canonical row from the ReceiptPaid log
