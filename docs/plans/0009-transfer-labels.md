@@ -2,13 +2,14 @@
 
 | | |
 |---|---|
-| **Version** | 1.9 |
+| **Version** | 1.10 |
 | **Status** | Draft for review |
 | **Date Created** | 2026-12-09 |
 | **Last Updated** | 2026-12-09 |
 
 | Version | Date | Change |
 |---|---|---|
+| 1.10 | 2026-12-09 | Owner correction: the label is set, not created. `PUT` replaces `POST` on `/customer/transfers/:id/label`, matching the idempotent replace rule in §3.3 and §5. No code changed. |
 | 1.9 | 2026-12-09 | Owner decision: the label is an operation on a transfer, so it belongs to a transfer service. New `service/customer/transfer_service.go` and `handlers/customer/transfer.go`; endpoints move under `/customer/transfers/:id/label`; §4 and §5 follow. No code changed. |
 | 1.8 | 2026-12-09 | Owner decision: no dedicated label file. The two handlers go into the existing `bills.go` and the two methods onto the existing `BillsService`, which already owns bills. §4, §5 and the reuse checks follow; no code changed. |
 | 1.7 | 2026-12-09 | Consistency pass over the decisions already made. §3.3 keys the label by `transfers.id`; §4 no longer lists label model/repository/service files and points the relay at the Transfer log; §5 uses `Transfer`/`TransferRepository` with no `PeriodEnd`; D-1 answers `transfers.id`. No code changed. |
@@ -120,12 +121,12 @@ One payment row therefore answers both questions — what happened on chain, and
 ### 3.3 Endpoints
 
 ```text
-POST   /customer/transfers/:id/label   { kind, intervalDays? }
+PUT    /customer/transfers/:id/label   { kind, intervalDays? }
 DELETE /customer/transfers/:id/label
 GET    /customer/transfers?label=recurring
 ```
 
-`:id` is `transfers.id`. `POST` is idempotent: labelling the same payment twice leaves one label and one bill. `DELETE` clears the columns and deletes the bill the label created, so a wrong label is repairable instead of permanent.
+`:id` is `transfers.id`. `PUT` is idempotent: labelling the same transfer twice leaves one label and one bill. `DELETE` clears the columns and deletes the bill the label created, so a wrong label is repairable instead of permanent.
 
 ### 3.4 Interaction with detection
 
@@ -239,7 +240,7 @@ Expected: recurring creates one bill with the right `next_due`; labelling twice 
 **Step 2 — endpoints**
 
 ```bash
-curl -sX POST localhost:8080/api/v1/customer/transfers/$ID/label \
+curl -sX PUT localhost:8080/api/v1/customer/transfers/$ID/label \
   -H "Authorization: Bearer $TOKEN" -d '{"kind":"recurring","intervalDays":30}'
 curl -s localhost:8080/api/v1/customer/bills -H "Authorization: Bearer $TOKEN"
 curl -sX DELETE localhost:8080/api/v1/customer/transfers/$ID/label -H "Authorization: Bearer $TOKEN"
