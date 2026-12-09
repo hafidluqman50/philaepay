@@ -99,6 +99,10 @@ func (chain *Chain) TokenMeta(ctx context.Context) (string, uint8, error) {
 	return "tUSD8", 6, nil
 }
 
+func (chain *Chain) PaymentLog(ctx context.Context, txHash string, to string, amount uint64) (string, uint, uint64, time.Time, error) {
+	return "0x00000000000000000000000000000000000000aa", 0, 1, time.Now().UTC(), nil
+}
+
 func (chain *Chain) RevokeSession(ctx context.Context, account string, key string, nonce *big.Int, deadline uint64, signature []byte) (string, error) {
 	return "0xmock-revoke", nil
 }

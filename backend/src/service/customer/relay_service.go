@@ -50,20 +50,48 @@ func (service *CheckoutService) SubmitRelay(ctx context.Context, account string,
 		return model.Receipt{}, err
 	}
 
+	// The relay writes the row itself: it already waited for the receipt, so the
+	// Transfer log gives the real log index, block and time. The indexer finds the
+	// same (tx_hash, log_index) and fills only what is missing, so neither writer
+	// can create a second row (0009 §3.0).
 	now := time.Now().UTC()
-	receipt := model.Receipt{
-		Digest: input.ReceiptDigest, TxHash: txHash, BlockNumber: uint64(now.Unix()), BlockTime: now,
+	view := model.Receipt{
+		Digest: input.ReceiptDigest, TxHash: txHash, BlockTime: now,
 		UserID: user.ID, Account: account, Signer: input.Signer, MerchantID: input.MerchantID,
 		To: input.To, Amount: input.Amount, Category: input.Category, ItemsHash: input.ItemsHash,
-		IssuedAt: now, DecisionHash: input.DecisionHash, Status: "verified",
+		IssuedAt: time.Unix(int64(input.IssuedAt), 0).UTC(), DecisionHash: input.DecisionHash, Status: "verified",
 	}
-	if err := service.Receipts.Insert(ctx, receipt); err != nil {
+	if view.IssuedAt.IsZero() {
+		view.IssuedAt = now
+	}
+
+	from, logIndex, blockNumber, blockTime, logErr := service.Chain.PaymentLog(ctx, txHash, input.To, input.Amount)
+	if logErr != nil {
+		// Nothing is invented: without the log there is no row to write, and the
+		// indexer will create it on its next pass. The payment itself succeeded.
+		log.Printf("relay: %s, the indexer will write this row: %v", txHash, logErr)
+		return view, nil
+	}
+
+	digest, merchantID, category := input.ReceiptDigest, input.MerchantID, input.Category
+	itemsHash, decisionHash, signer := input.ItemsHash, input.DecisionHash, input.Signer
+	issuedAt := view.IssuedAt
+
+	payment := model.Transfer{
+		UserID: user.ID, Account: account,
+		TxHash: txHash, LogIndex: logIndex, BlockNumber: blockNumber, BlockTime: blockTime,
+		From: from, To: input.To, Amount: input.Amount,
+		ReceiptDigest: &digest, MerchantID: &merchantID, Category: &category,
+		ItemsHash: &itemsHash, IssuedAt: &issuedAt, DecisionHash: &decisionHash,
+		Signer: &signer, Status: "verified", Kind: "payment",
+	}
+	if _, err := service.Transfers.UpsertAttestation(ctx, payment); err != nil {
 		return model.Receipt{}, err
 	}
 
-	// The transfer row is written by the indexer from the chain log, which carries
-	// the real block and log index. Writing one here as well produced a second row
-	// for the same payment and doubled the statement total.
+	view.BlockNumber = blockNumber
+	view.LogIndex = logIndex
+	view.BlockTime = blockTime
 
-	return receipt, nil
+	return view, nil
 }

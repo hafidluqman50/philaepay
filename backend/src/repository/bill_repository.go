@@ -108,6 +108,33 @@ func (repository *BillRepository) AdvanceAfterPayment(ctx context.Context, id st
 	return repository.Find(ctx, id)
 }
 
+func (repository *BillRepository) FindByPayment(ctx context.Context, account string, paymentID uint) (model.Bill, bool, error) {
+	var bill model.Bill
+	err := repository.DB.WithContext(ctx).
+		Where("lower(account) = lower(?) AND payment_id = ?", account, paymentID).
+		First(&bill).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return model.Bill{}, false, nil
+	}
+	if err != nil {
+		return model.Bill{}, false, err
+	}
+	return bill, true, nil
+}
+
+func (repository *BillRepository) DeleteByPayment(ctx context.Context, account string, paymentID uint) error {
+	return repository.DB.WithContext(ctx).
+		Where("lower(account) = lower(?) AND payment_id = ?", account, paymentID).
+		Delete(&model.Bill{}).Error
+}
+
+func (repository *BillRepository) UpdateFromLabel(ctx context.Context, id string, amount uint64, payTo string, nextDue time.Time, intervalDays int, category uint8) error {
+	return repository.DB.WithContext(ctx).Model(&model.Bill{}).Where("id = ?", id).Updates(map[string]any{
+		"amount": amount, "pay_to": payTo, "next_due": nextDue,
+		"interval_days": intervalDays, "category": category,
+	}).Error
+}
+
 func (repository *BillRepository) UpdateAutopay(ctx context.Context, id string, enabled bool) error {
 	return repository.DB.WithContext(ctx).Model(&model.Bill{}).Where("id = ?", id).Update("autopay", enabled).Error
 }

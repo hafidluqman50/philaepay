@@ -9,8 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ethereum/go-ethereum/common"
-
 	"philaepay/backend/src/model"
 	"philaepay/backend/src/repository"
 	"philaepay/backend/src/service/external"
@@ -22,7 +20,6 @@ type Indexer struct {
 	Chain      external.IndexerClient
 	Users      *repository.UserRepository
 	Transfers  *repository.TransferRepository
-	Receipts   *repository.ReceiptRepository
 	State      *repository.IndexerRepository
 	StartBlock uint64
 	Chunk      uint64
@@ -57,8 +54,6 @@ func (indexer *Indexer) Run(ctx context.Context) {
 			next = start
 		}
 	}
-
-	indexer.backfillReceipts(ctx)
 
 	for {
 		head, err := indexer.Chain.BlockNumber(ctx)
@@ -152,20 +147,22 @@ func (indexer *Indexer) scan(ctx context.Context, from uint64, to uint64) error 
 }
 
 func (indexer *Indexer) scanRange(ctx context.Context, known map[string]uint, from uint64, to uint64) error {
-	receipts, err := indexer.Chain.ReceiptEvents(ctx, from, to)
-	if err != nil {
-		return fmt.Errorf("receipt logs %d-%d: %w", from, to, err)
-	}
-	if err := indexer.storeReceipts(ctx, known, receipts); err != nil {
-		return fmt.Errorf("store receipts %d-%d: %w", from, to, err)
-	}
-
 	events, err := indexer.Chain.TransferEvents(ctx, from, to)
 	if err != nil {
 		return fmt.Errorf("logs %d-%d: %w", from, to, err)
 	}
 	if err := indexer.store(ctx, known, events); err != nil {
 		return fmt.Errorf("store %d-%d: %w", from, to, err)
+	}
+
+	// Attestation is attached after the transfer row exists: the two logs of one
+	// payment carry different log indexes, so the transfer row is the anchor.
+	receipts, err := indexer.Chain.ReceiptEvents(ctx, from, to)
+	if err != nil {
+		return fmt.Errorf("receipt logs %d-%d: %w", from, to, err)
+	}
+	if err := indexer.storeReceipts(ctx, known, receipts); err != nil {
+		return fmt.Errorf("store receipts %d-%d: %w", from, to, err)
 	}
 
 	return nil
@@ -188,25 +185,35 @@ func (indexer *Indexer) StoreReceipts(ctx context.Context, events []external.Rec
 
 func (indexer *Indexer) storeReceipts(ctx context.Context, known map[string]uint, events []external.ReceiptEvent) error {
 	for _, event := range events {
-		receipt := model.Receipt{
-			Digest:       event.Digest,
-			UserID:       known[lower(event.Account)],
-			TxHash:       event.TxHash,
-			BlockNumber:  event.BlockNumber,
-			LogIndex:     event.LogIndex,
-			BlockTime:    event.BlockTime,
-			Account:      event.Account,
-			Signer:       event.Signer,
-			AgentID:      event.AgentID,
-			MerchantID:   event.MerchantID,
-			To:           event.To,
-			Amount:       event.Amount,
-			Category:     event.Category,
-			IssuedAt:     event.BlockTime,
-			DecisionHash: event.DecisionHash,
-			Status:       "unverified",
+		transfer, found, err := indexer.Transfers.FindMatch(ctx, event.TxHash, event.Account, event.To, event.Amount)
+		if err != nil {
+			return err
 		}
-		if err := indexer.Receipts.InsertIgnore(ctx, receipt); err != nil {
+		if !found {
+			// The transfer log has not been stored yet; the next range will not
+			// revisit this block, so record it as its own row keyed by the log.
+			continue
+		}
+
+		userID := known[lower(event.Account)]
+		if userID == 0 {
+			userID = transfer.UserID
+		}
+
+		payment := transfer
+		payment.UserID = userID
+		payment.Account = event.Account
+		payment.ReceiptDigest = &event.Digest
+		payment.MerchantID = &event.MerchantID
+		payment.Category = &event.Category
+		payment.IssuedAt = &event.BlockTime
+		payment.DecisionHash = &event.DecisionHash
+		payment.Signer = &event.Signer
+		payment.AgentID = &event.AgentID
+		payment.Kind = "payment"
+		payment.Status = "verified"
+
+		if _, err := indexer.Transfers.UpsertAttestation(ctx, payment); err != nil {
 			return err
 		}
 	}
@@ -245,9 +252,6 @@ func (indexer *Indexer) store(ctx context.Context, known map[string]uint, events
 			if err := indexer.Transfers.UpdateChainPosition(ctx, existing.ID, event.BlockNumber, event.LogIndex, event.BlockTime, nil); err != nil {
 				return err
 			}
-			if err := indexer.linkReceipt(ctx, existing.ID, event); err != nil {
-				return err
-			}
 			continue
 		}
 
@@ -267,162 +271,12 @@ func (indexer *Indexer) store(ctx context.Context, known map[string]uint, events
 			return err
 		}
 
-		inserted, found, err := indexer.Transfers.FindMatch(ctx, event.TxHash, event.From, event.To, event.Amount)
-		if err != nil {
+		if _, _, err := indexer.Transfers.FindMatch(ctx, event.TxHash, event.From, event.To, event.Amount); err != nil {
 			return err
-		}
-		if found {
-			if err := indexer.linkReceipt(ctx, inserted.ID, event); err != nil {
-				return err
-			}
-			if err := indexer.ensureTransferReceipt(ctx, userID, inserted.ID, event); err != nil {
-				return err
-			}
 		}
 	}
 
 	return nil
-}
-
-// backfillReceipts gives receipts to transfers that were indexed before plain
-// transfers had one. Everything needed is already in the row.
-func (indexer *Indexer) backfillReceipts(ctx context.Context) {
-	if indexer.ChainID == nil || indexer.Token == "" {
-		return
-	}
-
-	token := common.HexToAddress(indexer.Token)
-
-	for {
-		transfers, err := indexer.Transfers.ListMissingReceipt(ctx, 500)
-		if err != nil {
-			log.Printf("indexer: backfill list: %v", err)
-
-			return
-		}
-		if len(transfers) == 0 {
-			return
-		}
-
-		receipts := make([]model.Receipt, 0, len(transfers))
-		links := make(map[uint]string, len(transfers))
-
-		for _, transfer := range transfers {
-			digest, digestErr := external.TransferReceiptDigest(
-				indexer.ChainID,
-				token,
-				common.HexToAddress(transfer.From),
-				common.HexToAddress(transfer.To),
-				new(big.Int).SetUint64(transfer.Amount),
-				transfer.BlockNumber,
-				uint32(transfer.LogIndex),
-			)
-			if digestErr != nil {
-				continue
-			}
-
-			receipts = append(receipts, model.Receipt{
-				Digest:      digest.Hex(),
-				UserID:      transfer.UserID,
-				TxHash:      transfer.TxHash,
-				BlockNumber: transfer.BlockNumber,
-				LogIndex:    transfer.LogIndex,
-				BlockTime:   transfer.BlockTime,
-				Account:     transfer.From,
-				Signer:      transfer.From,
-				To:          transfer.To,
-				Amount:      transfer.Amount,
-				IssuedAt:    transfer.BlockTime,
-				Status:      "verified",
-				Kind:        "transfer",
-			})
-			links[transfer.ID] = digest.Hex()
-		}
-
-		if err := indexer.Receipts.InsertIgnoreBatch(ctx, receipts); err != nil {
-			log.Printf("indexer: backfill insert: %v", err)
-
-			return
-		}
-		if err := indexer.Transfers.SetReceiptBatch(ctx, links); err != nil {
-			log.Printf("indexer: backfill link: %v", err)
-
-			return
-		}
-
-		log.Printf("indexer: backfilled %d transfer receipts", len(receipts))
-
-		if len(transfers) < 500 {
-			return
-		}
-	}
-}
-
-// ensureTransferReceipt gives a plain transfer the same proof a merchant payment
-// gets: from, to, amount, time and the transaction, identified by a digest that
-// is derived from the transfer itself. Merchant payments already carry a
-// ReceiptPaid receipt, so those are left alone.
-func (indexer *Indexer) ensureTransferReceipt(
-	ctx context.Context,
-	userID uint,
-	transferID uint,
-	event external.TransferEvent,
-) error {
-	stored, found, err := indexer.Transfers.FindMatch(ctx, event.TxHash, event.From, event.To, event.Amount)
-	if err != nil {
-		return err
-	}
-	if found && stored.ReceiptDigest != nil {
-		return nil
-	}
-	if indexer.ChainID == nil || indexer.Token == "" {
-		return nil
-	}
-
-	digest, digestErr := external.TransferReceiptDigest(
-		indexer.ChainID,
-		common.HexToAddress(indexer.Token),
-		common.HexToAddress(event.From),
-		common.HexToAddress(event.To),
-		new(big.Int).SetUint64(event.Amount),
-		event.BlockNumber,
-		uint32(event.LogIndex),
-	)
-	if digestErr != nil {
-		return digestErr
-	}
-
-	receipt := model.Receipt{
-		Digest:      digest.Hex(),
-		UserID:      userID,
-		TxHash:      event.TxHash,
-		BlockNumber: event.BlockNumber,
-		LogIndex:    event.LogIndex,
-		BlockTime:   event.BlockTime,
-		Account:     event.From,
-		Signer:      event.From,
-		To:          event.To,
-		Amount:      event.Amount,
-		IssuedAt:    event.BlockTime,
-		Status:      "verified",
-		Kind:        "transfer",
-	}
-	if err := indexer.Receipts.InsertIgnore(ctx, receipt); err != nil {
-		return err
-	}
-
-	return indexer.Transfers.SetReceipt(ctx, transferID, receipt.Digest)
-}
-
-func (indexer *Indexer) linkReceipt(ctx context.Context, transferID uint, event external.TransferEvent) error {
-	receipts, err := indexer.Receipts.FindByTxToAmount(ctx, event.TxHash, event.To, event.Amount)
-	if err != nil {
-		return err
-	}
-	if len(receipts) != 1 {
-		return nil
-	}
-	return indexer.Transfers.SetReceipt(ctx, transferID, receipts[0].Digest)
 }
 
 func wait(ctx context.Context, interval time.Duration) bool {

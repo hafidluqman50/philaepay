@@ -60,7 +60,7 @@ func Run() {
 
 	serviceRegistry := service.NewRegistry(service.Config{Repos: registry, Chain: chain, Agent: cfg.Agent, Signer: signer})
 
-	data := &agentsvc.AgentData{TransferRepo: registry.Transfers, ReceiptRepo: registry.Receipts, BillRepo: registry.Bills, Chain: chain}
+	data := &agentsvc.AgentData{TransferRepo: registry.Transfers, BillRepo: registry.Bills, Chain: chain}
 
 	if cfg.Agent.Enabled {
 		if err := serviceRegistry.BuildAgent(context.Background(), cfg.Agent, serviceRegistry.AgentDeps(data)); err != nil {
@@ -71,7 +71,7 @@ func Run() {
 	if cfg.IndexerEnabled {
 		worker := &indexer.Indexer{
 			Chain: chain, Users: registry.Users, Transfers: registry.Transfers,
-			Receipts: registry.Receipts, State: registry.Indexer,
+			State: registry.Indexer,
 			StartBlock: cfg.IndexerStartBlock, Chunk: cfg.IndexerChunk, MaxBackfill: cfg.IndexerMaxBackfill,
 			Interval: cfg.IndexerInterval,
 			ChainID:  big.NewInt(44005), Token: cfg.TUSD8Address,

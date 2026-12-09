@@ -72,6 +72,137 @@ func (repository *TransferRepository) SetReceipt(ctx context.Context, id uint, d
 
 // ListMissingReceipt returns indexed transfers that were never given a receipt.
 // The app-written placeholder rows have block_number 0, so they are skipped.
+
+// UpsertAttestation writes the router's own facts onto the transfer row and
+// returns the stored row. It is the only writer of the attestation columns;
+// the indexer calls Insert/UpdateChainPosition and never touches them.
+func (repository *TransferRepository) UpsertAttestation(ctx context.Context, payment model.Transfer) (model.Transfer, error) {
+	var existing model.Transfer
+
+	err := repository.DB.WithContext(ctx).
+		Where("tx_hash = ? AND log_index = ?", payment.TxHash, payment.LogIndex).
+		First(&existing).Error
+
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		if createErr := repository.DB.WithContext(ctx).Create(&payment).Error; createErr != nil {
+			return model.Transfer{}, createErr
+		}
+		return payment, nil
+	}
+
+	if err != nil {
+		return model.Transfer{}, err
+	}
+
+	return repository.fillAttestation(ctx, existing.ID, payment)
+}
+
+// fillAttestation fills, never overwrites: the relay and the indexer both call
+// it, and the first attestation written is the one that stays (0009 §3.0).
+func (repository *TransferRepository) fillAttestation(ctx context.Context, id uint, payment model.Transfer) (model.Transfer, error) {
+	updates := map[string]any{
+		"account":        gorm.Expr("COALESCE(NULLIF(account, ''), ?)", payment.Account),
+		"receipt_digest": gorm.Expr("COALESCE(receipt_digest, ?)", payment.ReceiptDigest),
+		"merchant_id":    gorm.Expr("COALESCE(merchant_id, ?)", payment.MerchantID),
+		"category":       gorm.Expr("COALESCE(category, ?)", payment.Category),
+		"items_hash":     gorm.Expr("COALESCE(items_hash, ?)", payment.ItemsHash),
+		"issued_at":      gorm.Expr("COALESCE(issued_at, ?)", payment.IssuedAt),
+		"decision_hash":  gorm.Expr("COALESCE(decision_hash, ?)", payment.DecisionHash),
+		"signer":         gorm.Expr("COALESCE(signer, ?)", payment.Signer),
+		"agent_id":       gorm.Expr("COALESCE(agent_id, ?)", payment.AgentID),
+		"key_hash":       gorm.Expr("COALESCE(key_hash, ?)", payment.KeyHash),
+		"status":         gorm.Expr("CASE WHEN status = '' OR status = 'no_receipt' THEN ? ELSE status END", payment.Status),
+		"kind":           gorm.Expr("CASE WHEN kind = '' OR kind = 'transfer' THEN ? ELSE kind END", payment.Kind),
+	}
+
+	if err := repository.DB.WithContext(ctx).Model(&model.Transfer{}).Where("id = ?", id).Updates(updates).Error; err != nil {
+		return model.Transfer{}, err
+	}
+
+	return repository.GetByID(ctx, id)
+}
+
+func (repository *TransferRepository) GetByID(ctx context.Context, id uint) (model.Transfer, error) {
+	var transfer model.Transfer
+	err := repository.DB.WithContext(ctx).First(&transfer, id).Error
+	return transfer, err
+}
+
+// GetByDigest is the only receipt lookup left: a receipt is a transfer with an
+// attestation, so there is no second table to consult.
+func (repository *TransferRepository) GetByDigest(ctx context.Context, digest string) (model.Transfer, bool, error) {
+	var transfer model.Transfer
+	err := repository.DB.WithContext(ctx).Where("receipt_digest = ?", digest).First(&transfer).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return model.Transfer{}, false, nil
+	}
+	if err != nil {
+		return model.Transfer{}, false, err
+	}
+	return transfer, true, nil
+}
+
+// ListReceipts returns the account's payments that carry an attestation, oldest first.
+func (repository *TransferRepository) ListReceipts(ctx context.Context, account string, limit int) ([]model.Transfer, error) {
+	var transfers []model.Transfer
+	err := repository.DB.WithContext(ctx).
+		Where("lower(account) = lower(?) AND receipt_digest IS NOT NULL", account).
+		Order("block_time asc, log_index asc").
+		Limit(limit).
+		Find(&transfers).Error
+	return transfers, err
+}
+
+// ListLabeled returns the account's transfers carrying a label, newest first.
+func (repository *TransferRepository) ListLabeled(ctx context.Context, account string, kind string, limit int) ([]model.Transfer, error) {
+	var transfers []model.Transfer
+
+	query := repository.DB.WithContext(ctx).
+		Where("(lower(from_address) = lower(?) OR lower(to_address) = lower(?)) AND label_kind IS NOT NULL", account, account)
+
+	if kind != "" {
+		query = query.Where("label_kind = ?", kind)
+	}
+
+	err := query.Order("block_time desc, log_index desc").Limit(limit).Find(&transfers).Error
+	return transfers, err
+}
+
+// SetLabel writes the owner's label on one payment.
+func (repository *TransferRepository) SetLabel(ctx context.Context, account string, id uint, kind string, intervalDays *int) (model.Transfer, error) {
+	result := repository.DB.WithContext(ctx).
+		Model(&model.Transfer{}).
+		Where("id = ? AND (lower(from_address) = lower(?) OR lower(to_address) = lower(?))", id, account, account).
+		Updates(map[string]any{
+			"label_kind":    kind,
+			"interval_days": intervalDays,
+			"labeled_at":    time.Now().UTC(),
+			"label_source":  "owner",
+		})
+	if result.Error != nil {
+		return model.Transfer{}, result.Error
+	}
+	if result.RowsAffected == 0 {
+		return model.Transfer{}, gorm.ErrRecordNotFound
+	}
+	return repository.GetByID(ctx, id)
+}
+
+// ClearLabel removes the label columns. The caller deletes the derived bill.
+func (repository *TransferRepository) ClearLabel(ctx context.Context, account string, id uint) (model.Transfer, error) {
+	result := repository.DB.WithContext(ctx).
+		Model(&model.Transfer{}).
+		Where("id = ? AND (lower(from_address) = lower(?) OR lower(to_address) = lower(?))", id, account, account).
+		Updates(map[string]any{"label_kind": nil, "interval_days": nil, "labeled_at": nil, "label_source": nil})
+	if result.Error != nil {
+		return model.Transfer{}, result.Error
+	}
+	if result.RowsAffected == 0 {
+		return model.Transfer{}, gorm.ErrRecordNotFound
+	}
+	return repository.GetByID(ctx, id)
+}
+
 func (repository *TransferRepository) ListMissingReceipt(ctx context.Context, limit int) ([]model.Transfer, error) {
 	var transfers []model.Transfer
 

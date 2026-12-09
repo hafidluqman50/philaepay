@@ -87,7 +87,6 @@ func ApprovalMessage(account string, billID string, amount uint64, expiresAtUnix
 type ExecutorService struct {
 	Users     UserStore
 	Bills     BillStore
-	Receipts  *repository.ReceiptRepository
 	Transfers *repository.TransferRepository
 	Decisions DecisionStore
 	Grants    GrantStore

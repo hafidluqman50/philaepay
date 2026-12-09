@@ -10,6 +10,8 @@ import (
 )
 
 type ActivityItem struct {
+	ID           uint      `json:"id"`
+	LabelKind    string    `json:"labelKind,omitempty"`
 	Kind         string    `json:"kind"`
 	Counterparty string    `json:"counterparty"`
 	Amount       uint64    `json:"amount"`
@@ -26,7 +28,6 @@ type ActivityResponse struct {
 
 type ActivityService struct {
 	Transfers *repository.TransferRepository
-	Receipts  *repository.ReceiptRepository
 	Labels    *repository.LabelRepository
 }
 
@@ -51,20 +52,20 @@ func (service *ActivityService) List(ctx context.Context, address string, limitV
 			continue
 		}
 
+		if transfer.LabelKind != nil {
+			item.LabelKind = *transfer.LabelKind
+		}
+
 		if transfer.From == address {
 			item.Kind = "out"
 			item.To = transfer.To
 			item.Counterparty = service.counterparty(ctx, transfer.To, service.shortAddress(transfer.To))
 			if transfer.ReceiptDigest != nil {
 				item.Digest = transfer.ReceiptDigest
-				receipt, found, receiptErr := service.Receipts.Get(ctx, *transfer.ReceiptDigest)
-				if receiptErr != nil {
-					return ActivityResponse{}, receiptErr
-				}
-				if found {
-					status := receipt.Status
-					item.Status = &status
-					item.MerchantID = receipt.MerchantID
+				status := transfer.Status
+				item.Status = &status
+				if transfer.MerchantID != nil {
+					item.MerchantID = *transfer.MerchantID
 				}
 			} else {
 				status := "no_receipt"

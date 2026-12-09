@@ -1,6 +1,8 @@
 export type Account = { address: string; balance: number };
 
 export type ActivityItem = {
+    id: number;
+    labelKind?: 'recurring' | 'one_time';
     kind: 'in' | 'out' | 'topup';
     counterparty: string;
     amount: number;

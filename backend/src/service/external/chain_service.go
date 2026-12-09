@@ -64,6 +64,7 @@ type Client interface {
 	AccountKeyHash(ctx context.Context, account string) (common.Hash, error)
 	RevokeSession(ctx context.Context, account string, key string, nonce *big.Int, deadline uint64, signature []byte) (string, error)
 	TokenMeta(ctx context.Context) (string, uint8, error)
+	PaymentLog(ctx context.Context, txHash string, to string, amount uint64) (string, uint, uint64, time.Time, error)
 	AccountVerifier(ctx context.Context, account string) (common.Address, error)
 	AccountAddress(ctx context.Context, pkHash string, salt string) (common.Address, error)
 	ExecuteAccount(ctx context.Context, call AccountCall) (string, error)
@@ -84,22 +85,22 @@ type SessionReader interface {
 }
 
 type RPCClient struct {
-	rpcURL      string
-	router      string
-	tusd8       string
-	sessionKey  string
-	owner       common.Address
-	signer      Signer
-	sendMutex   sync.Mutex
-	chainID     *big.Int
-	routerABI   abi.ABI
-	registryABI abi.ABI
-	registry    string
-	factory     string
-	factoryABI  abi.ABI
-	accountABI  abi.ABI
-	tusd8ABI    abi.ABI
-	eth         *ethclient.Client
+	rpcURL       string
+	router       string
+	tusd8        string
+	sessionKey   string
+	owner        common.Address
+	signer       Signer
+	sendMutex    sync.Mutex
+	chainID      *big.Int
+	routerABI    abi.ABI
+	registryABI  abi.ABI
+	registry     string
+	factory      string
+	factoryABI   abi.ABI
+	accountABI   abi.ABI
+	tusd8ABI     abi.ABI
+	eth          *ethclient.Client
 	metaOnce     bool
 	metaSymbol   string
 	metaDecimals uint8
@@ -572,6 +573,51 @@ func (client *RPCClient) RevokeSession(ctx context.Context, account string, key 
 	}
 
 	return client.sendLegacy(ctx, common.HexToAddress(client.router), data, 300_000)
+}
+
+// PaymentLog finds the token Transfer log inside a transaction's receipt and
+// returns where that event lives on chain. The relay uses it so the row it writes
+// carries the real log index instead of a placeholder (0009 §3.0).
+func (client *RPCClient) PaymentLog(ctx context.Context, txHash string, to string, amount uint64) (string, uint, uint64, time.Time, error) {
+	var empty time.Time
+
+	if client.eth == nil {
+		return "", 0, 0, empty, ErrNotConfigured
+	}
+
+	receipt, err := client.eth.TransactionReceipt(ctx, common.HexToHash(txHash))
+	if err != nil {
+		return "", 0, 0, empty, err
+	}
+
+	token := common.HexToAddress(client.tusd8)
+	recipient := common.HexToAddress(to)
+
+	for _, entry := range receipt.Logs {
+		if len(entry.Topics) != 3 || entry.Topics[0] != transferTopic {
+			continue
+		}
+		if entry.Address != token {
+			continue
+		}
+		if common.BytesToAddress(entry.Topics[2].Bytes()) != recipient {
+			continue
+		}
+
+		value := new(big.Int).SetBytes(entry.Data)
+		if !value.IsUint64() || value.Uint64() != amount {
+			continue
+		}
+
+		blockTime := time.Now().UTC()
+		if header, headerErr := client.eth.HeaderByNumber(ctx, receipt.BlockNumber); headerErr == nil {
+			blockTime = time.Unix(int64(header.Time), 0).UTC()
+		}
+
+		return common.BytesToAddress(entry.Topics[1].Bytes()).Hex(), uint(entry.Index), receipt.BlockNumber.Uint64(), blockTime, nil
+	}
+
+	return "", 0, 0, empty, fmt.Errorf("chain: no Transfer log of %d to %s in %s", amount, to, txHash)
 }
 
 func (client *RPCClient) AccountKeyHash(ctx context.Context, account string) (common.Hash, error) {

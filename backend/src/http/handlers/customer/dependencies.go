@@ -1,29 +1,30 @@
 package customerhandler
 
 import (
-    "philaepay/backend/src/service"
-    customersvc "philaepay/backend/src/service/customer"
-    publicsvc "philaepay/backend/src/service/public"
+	"philaepay/backend/src/service"
+	customersvc "philaepay/backend/src/service/customer"
+	publicsvc "philaepay/backend/src/service/public"
 )
 
 var (
-    accountService   *customersvc.AccountService
-    activityService  *customersvc.ActivityService
-    statementService *customersvc.StatementService
-    billsService     *customersvc.BillsService
-    checkoutService  *customersvc.CheckoutService
-    payeeService     *customersvc.PayeeService
-    receiptService   *customersvc.ReceiptService
-    authService      *publicsvc.AuthService
+	transferService  *customersvc.TransferService
+	accountService   *customersvc.AccountService
+	activityService  *customersvc.ActivityService
+	statementService *customersvc.StatementService
+	billsService     *customersvc.BillsService
+	checkoutService  *customersvc.CheckoutService
+	payeeService     *customersvc.PayeeService
+	receiptService   *customersvc.ReceiptService
+	authService      *publicsvc.AuthService
 )
 
 func Configure(services *service.Registry) {
-    accountService = services.Account
-    activityService = services.Activity
-    statementService = services.Statement
-    billsService = services.Bills
-    checkoutService = services.Checkout
-    payeeService = services.Payee
-    receiptService = services.Receipt
-    authService = services.Auth
+	accountService = services.Account
+	activityService = services.Activity
+	statementService = services.Statement
+	billsService = services.Bills
+	checkoutService = services.Checkout
+	payeeService = services.Payee
+	receiptService = services.Receipt
+	authService = services.Auth
 }

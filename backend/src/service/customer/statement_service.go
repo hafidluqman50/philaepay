@@ -32,7 +32,6 @@ type StatementView struct {
 
 type StatementService struct {
 	Transfers *repository.TransferRepository
-	Receipts  *repository.ReceiptRepository
 }
 
 func (service *StatementService) Monthly(ctx context.Context, address string, month string) (StatementView, error) {
@@ -95,7 +94,7 @@ func (service *StatementService) receiptFor(ctx context.Context, transfer model.
 	if transfer.ReceiptDigest == nil {
 		return model.Receipt{}, false, nil
 	}
-	return service.Receipts.Get(ctx, *transfer.ReceiptDigest)
+	return transfer.Receipt(), true, nil
 }
 
 func (service *StatementService) headline(ctx context.Context, address string, month time.Time, view StatementView) string {

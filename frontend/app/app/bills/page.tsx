@@ -20,6 +20,8 @@ import {
     useRevokeGrant,
 } from '@/hooks/queries';
 import { usePageState } from '@/hooks/usePageState';
+import { useActivity, useLabelTransfer } from '@/hooks/queries';
+import { LabelSheet } from '@/components/payments/LabelSheet';
 import { formatToken, relativeDays } from '@/lib/format';
 import type { Bill, PaymentGrant, SubscriptionCandidate } from '@/lib/types';
 
@@ -42,6 +44,10 @@ export default function Bills() {
     const createGrant = useCreateGrant();
     const revokeGrant = useRevokeGrant();
     const decision = useCreateDecision();
+    const activity = useActivity(20);
+    const labelTransfer = useLabelTransfer();
+    const [labelTarget, setLabelTarget] = useState<{ id: number; payee: string; amount: number } | null>(null);
+    const [labelError, setLabelError] = useState('');
     const state = usePageState(bills, { isEmpty: (data) => data.bills.length === 0 });
     const [open, setOpen] = useState('');
     const [toast, setToast] = useState('');
@@ -99,6 +105,22 @@ export default function Bills() {
             setToast(reason instanceof Error ? reason.message : 'Could not record the decision.');
         } finally {
             setBusy('');
+        }
+    };
+
+    const labelable = (activity.data ?? []).filter((item) => item.kind === 'out' && !item.labelKind);
+
+    const saveLabel = async (input: { kind: 'recurring' | 'one_time'; intervalDays?: number }) => {
+        if (!labelTarget) {
+            return;
+        }
+        setLabelError('');
+        try {
+            await labelTransfer.mutateAsync({ id: labelTarget.id, ...input });
+            setLabelTarget(null);
+            setToast(input.kind === 'recurring' ? 'Bill created from this payment.' : 'Saved as one-time.');
+        } catch (reason) {
+            setLabelError(reason instanceof Error ? reason.message : 'Could not save the label.');
         }
     };
 
@@ -268,8 +290,39 @@ export default function Bills() {
                             ))}
                         </div>
                     ) : null}
+
+                    {labelable.length > 0 ? (
+                        <div className="flex flex-col gap-10">
+                            <div className="font-[600] text-[12px] uppercase tracking-[.6px] text-muted">Payments to label</div>
+                            {labelable.slice(0, 5).map((item) => (
+                                <div className="flex items-center justify-between gap-12 rounded-card bg-sheet p-14" key={item.id}>
+                                    <div className="min-w-0">
+                                        <div className="truncate text-[15px] font-[600]">{item.counterparty}</div>
+                                        <div className="text-[12px] text-muted"><Money micros={item.amount} /></div>
+                                    </div>
+                                    <button
+                                        className="flex min-h-[36px] items-center justify-center rounded-button px-12 text-[13px] font-[600] text-muted shadow-[inset_0_0_0_1px_#666]"
+                                        onClick={() => { setLabelError(''); setLabelTarget({ id: item.id, payee: item.counterparty, amount: item.amount }); }}
+                                        type="button"
+                                    >
+                                        Label
+                                    </button>
+                                </div>
+                            ))}
+                        </div>
+                    ) : null}
                 </div>
             </div>
+
+            <LabelSheet
+                amountText={labelTarget ? `${formatToken(labelTarget.amount)} tUSD8` : ''}
+                busy={labelTransfer.isPending}
+                error={labelError}
+                onClose={() => setLabelTarget(null)}
+                onSave={(input) => void saveLabel(input)}
+                open={Boolean(labelTarget)}
+                payee={labelTarget?.payee ?? ''}
+            />
         </Screen>
     );
 }

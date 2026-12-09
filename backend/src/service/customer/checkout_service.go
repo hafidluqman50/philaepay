@@ -13,7 +13,6 @@ import (
 // device or from the agent's own ML-DSA key.
 type CheckoutService struct {
 	Users     *repository.UserRepository
-	Receipts  *repository.ReceiptRepository
 	Transfers *repository.TransferRepository
 	Chain     external.Client
 }

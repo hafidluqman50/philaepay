@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { sendTransfer, signMerchantPayment, signSessionRevoke } from '@/lib/chain';
 import { approvalMessage, hexToBytes, signApprovalPayload, signMessage } from '@/lib/mldsa';
-import { deployAccount as deployAccountApi, revokeAgentSession } from '@/lib/api';
+import { deployAccount as deployAccountApi, labelTransfer, revokeAgentSession, unlabelTransfer } from '@/lib/api';
 import type { QueryClient } from '@tanstack/react-query';
 import {
     acceptSubscription,
@@ -281,6 +281,29 @@ export function useDeployAccount() {
 export function useSendTransfer() {
     return useMutation({
         mutationFn: ({ to, amount }: { to: string; amount: number }) => sendTransfer(to, amount),
+    });
+}
+
+export function useLabelTransfer() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: ({ id, kind, intervalDays }: { id: number; kind: 'recurring' | 'one_time'; intervalDays?: number }) =>
+            labelTransfer(id, { kind, intervalDays }),
+        onSuccess: () => {
+            void queryClient.invalidateQueries({ queryKey: ['activity'] });
+            void queryClient.invalidateQueries({ queryKey: ['bills'] });
+        },
+    });
+}
+
+export function useUnlabelTransfer() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: (id: number) => unlabelTransfer(id),
+        onSuccess: () => {
+            void queryClient.invalidateQueries({ queryKey: ['activity'] });
+            void queryClient.invalidateQueries({ queryKey: ['bills'] });
+        },
     });
 }
 

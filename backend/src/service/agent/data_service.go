@@ -15,7 +15,6 @@ import (
 // repositories and the chain return.
 type AgentData struct {
 	TransferRepo *repository.TransferRepository
-	ReceiptRepo  *repository.ReceiptRepository
 	BillRepo     *repository.BillRepository
 	Chain        external.Client
 }
@@ -35,8 +34,20 @@ func (data *AgentData) Transfers(ctx context.Context, account string, from time.
 	return data.TransferRepo.ListBetween(ctx, account, from, to)
 }
 
+// Receipts are the account's transfers that carry a router attestation. There is
+// no second table to read (0009 §3.0).
 func (data *AgentData) Receipts(ctx context.Context, account string) ([]model.Receipt, error) {
-	return data.ReceiptRepo.ListByAccount(ctx, account)
+	transfers, err := data.TransferRepo.ListReceipts(ctx, account, 500)
+	if err != nil {
+		return nil, err
+	}
+
+	receipts := make([]model.Receipt, 0, len(transfers))
+	for _, transfer := range transfers {
+		receipts = append(receipts, transfer.Receipt())
+	}
+
+	return receipts, nil
 }
 
 func (data *AgentData) Bills(ctx context.Context, account string) ([]model.Bill, error) {

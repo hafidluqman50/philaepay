@@ -144,6 +144,15 @@ export async function getSession(): Promise<Session> {
     return request('/agent/session');
 }
 
+/** The owner's label on one transfer: recurring or one-time. */
+export async function labelTransfer(id: number, input: { kind: 'recurring' | 'one_time'; intervalDays?: number }): Promise<void> {
+    await request(`/customer/transfers/${id}/label`, { method: 'PUT', body: JSON.stringify(input) });
+}
+
+export async function unlabelTransfer(id: number): Promise<void> {
+    await request(`/customer/transfers/${id}/label`, { method: 'DELETE' });
+}
+
 /** One agent turn: the supervisor's reply and everything it asked the UI to show. */
 export async function sendAgentMessage(input: AgentChatInput): Promise<AgentReply> {
     return request('/agent/chat', { method: 'POST', body: JSON.stringify(input) });

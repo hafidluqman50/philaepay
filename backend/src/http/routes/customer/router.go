@@ -19,6 +19,9 @@ func RegisterRoutes(rg *gin.RouterGroup, auth *repository.AuthRepository) {
 	protected.GET("/bills", customerhandler.Bills)
 	protected.GET("/payees", customerhandler.Payees)
 	protected.POST("/bills/:id/autopay", customerhandler.Autopay)
+	protected.PUT("/transfers/:id/label", customerhandler.Label)
+	protected.DELETE("/transfers/:id/label", customerhandler.Unlabel)
+	protected.GET("/transfers", customerhandler.Labeled)
 	protected.POST("/checkout/relay", customerhandler.Relay)
 	protected.POST("/account/execute", customerhandler.AccountExecute)
 }

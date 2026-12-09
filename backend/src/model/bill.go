@@ -19,6 +19,7 @@ type Bill struct {
 	Category     uint8      `gorm:"column:category" json:"category"`
 	Status       string     `gorm:"column:status" json:"status"`
 	LastUsedAt   *time.Time `gorm:"column:last_used_at" json:"lastUsedAt"`
+	PaymentID    *uint      `gorm:"column:payment_id;index" json:"paymentId"`
 }
 
 func (Bill) TableName() string { return "bills" }

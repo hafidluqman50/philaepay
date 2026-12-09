@@ -23,6 +23,7 @@ type Registry struct {
 	Activity      *customersvc.ActivityService
 	Statement     *customersvc.StatementService
 	Bills         *customersvc.BillsService
+	Transfer      *customersvc.TransferService
 	Checkout      *customersvc.CheckoutService
 	Payee         *customersvc.PayeeService
 	Receipt       *customersvc.ReceiptService
@@ -37,15 +38,15 @@ type Registry struct {
 
 func NewRegistry(cfg Config) *Registry {
 	subscription := &agentsvc.SubscriptionService{
-		Users: cfg.Repos.Users, Bills: cfg.Repos.Bills, Receipts: cfg.Repos.Receipts,
+		Users: cfg.Repos.Users, Bills: cfg.Repos.Bills,
 		Transfers: cfg.Repos.Transfers, Decisions: cfg.Repos.Decisions, Labels: cfg.Repos.Labels, Chain: cfg.Chain,
 	}
 
 	auth := &publicsvc.AuthService{Auth: cfg.Repos.Auth, Users: cfg.Repos.Users, Chain: cfg.Chain}
-	checkout := &customersvc.CheckoutService{Users: cfg.Repos.Users, Receipts: cfg.Repos.Receipts, Transfers: cfg.Repos.Transfers, Chain: cfg.Chain}
+	checkout := &customersvc.CheckoutService{Users: cfg.Repos.Users, Transfers: cfg.Repos.Transfers, Chain: cfg.Chain}
 
 	executor := &agentsvc.ExecutorService{
-		Users: cfg.Repos.Users, Bills: cfg.Repos.Bills, Receipts: cfg.Repos.Receipts,
+		Users: cfg.Repos.Users, Bills: cfg.Repos.Bills,
 		Transfers: cfg.Repos.Transfers, Decisions: cfg.Repos.Decisions, Grants: cfg.Repos.Grants,
 		Chain: cfg.Chain, Payments: checkout, Signer: cfg.Signer, Verifier: auth,
 		KeyHash: cfg.Chain.AccountKeyHash, Nonces: cfg.Repos.Auth,
@@ -61,12 +62,13 @@ func NewRegistry(cfg Config) *Registry {
 
 	return &Registry{
 		Account:       &customersvc.AccountService{Chain: cfg.Chain},
-		Activity:      &customersvc.ActivityService{Transfers: cfg.Repos.Transfers, Receipts: cfg.Repos.Receipts, Labels: cfg.Repos.Labels},
-		Statement:     &customersvc.StatementService{Transfers: cfg.Repos.Transfers, Receipts: cfg.Repos.Receipts},
+		Activity:      &customersvc.ActivityService{Transfers: cfg.Repos.Transfers, Labels: cfg.Repos.Labels},
+		Statement:     &customersvc.StatementService{Transfers: cfg.Repos.Transfers},
 		Bills:         &customersvc.BillsService{Bills: cfg.Repos.Bills},
+		Transfer:      &customersvc.TransferService{Transfers: cfg.Repos.Transfers, Bills: cfg.Repos.Bills},
 		Checkout:      checkout,
 		Payee:         &customersvc.PayeeService{Bills: cfg.Repos.Bills, Chain: cfg.Chain},
-		Receipt:       &customersvc.ReceiptService{Receipts: cfg.Repos.Receipts},
+		Receipt:       &customersvc.ReceiptService{Transfers: cfg.Repos.Transfers},
 		AccountDeploy: &publicsvc.AccountService{Chain: cfg.Chain, Explorer: external.NewExplorer(), Accounts: cfg.Repos.Account},
 		Auth:          auth,
 		Session:       &agentsvc.SessionService{Chain: cfg.Chain},
