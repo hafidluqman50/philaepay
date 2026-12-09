@@ -2,13 +2,14 @@
 
 | | |
 |---|---|
-| **Version** | 1.7 |
+| **Version** | 1.8 |
 | **Status** | Draft for review |
 | **Date Created** | 2026-12-09 |
 | **Last Updated** | 2026-12-09 |
 
 | Version | Date | Change |
 |---|---|---|
+| 1.8 | 2026-12-09 | Owner decision: no `payment_label` file at all. The two handlers go into the existing `bills.go` and the two methods onto the existing `BillsService`, which already owns bills. §4, §5 and the reuse checks follow; no code changed. |
 | 1.7 | 2026-12-09 | Consistency pass over the decisions already made. §3.3 keys the label by `transfers.id`; §4 no longer lists label model/repository/service files and points the relay at the Transfer log; §5 uses `Transfer`/`TransferRepository` with no `PeriodEnd`; D-1 answers `transfers.id`. No code changed. |
 | 1.6 | 2026-12-09 | Owner correction: the relay reads the log from the receipt it already waits for, so `log_index` is always known at write time. The NULL placeholder and the partial index are gone; identity is `UNIQUE (tx_hash, log_index)` for every row. |
 | 1.5 | 2026-12-09 | Owner correction: the relay may write. The rule is one row per payment, not one writer. §3.0 replaces "indexer is the only writer" with the merge order: the relay inserts immediately after confirmation, the indexer completes the same row instead of inserting a second one, and the unique indexes make a duplicate impossible. |
@@ -148,9 +149,10 @@ backend/
 ├── src/indexer/indexer.go                              [MODIFY] upsert on (tx_hash, log_index), fill only, never overwrite attestation
 ├── src/service/customer/relay_service.go               [MODIFY] write the row from the Transfer log of its receipt
 ├── src/service/customer/{statement,activity,receipt}_service.go [MODIFY] read transfers only
+├── src/service/customer/bills_service.go               [MODIFY] + LabelPayment, UnlabelPayment; takes TransferRepository
 ├── src/service/agent/data_service.go                   [MODIFY] receipts are transfers with an attestation
 ├── src/service/agent/receipt_reader.go                 [NEW] adapter over TransferRepository
-├── src/http/handlers/customer/payment_label.go         [NEW] Label, Unlabel (thin: parse, one service call)
+├── src/http/handlers/customer/bills.go                 [MODIFY] + Label, Unlabel (thin: parse, one service call)
 ├── src/http/routes/customer/router.go                  [MODIFY] three routes
 └── src/bootstrap/migrate.go                            [MODIFY] columns, backfill from receipts, unique indexes
 
@@ -163,12 +165,11 @@ frontend/
 └── app/app/bills/page.tsx                              [MODIFY] Subscriptions filter reads the label columns
 ```
 
-No new model and no new repository: the label is four columns on `transfers`, written through two methods on the existing `TransferRepository`.
+No new model, no new repository and no new handler file: the label is four columns on `transfers`, written through two methods on the existing `TransferRepository`, and the endpoints live on the existing bills service and handler.
 
 Reuse check for every `[NEW]` file:
 
 - **`src/service/agent/receipt_reader.go`** — read: `service/agent/stores.go` (`ReceiptReader`), `repository/transfer_repository.go`. The detector expects `[]model.Receipt`; the adapter keeps that contract while reading the single table, so no detector code changes.
-- **`handlers/customer/payment_label.go`** — read: `handlers/customer/bills.go`. Same shape: parse, validate, one service call, map the error. It is the only new file on the HTTP side.
 - **`components/payments/LabelSheet.tsx`** — read: `components/Overlay.tsx` (`Sheet`), `components/pay/PayConfirmSheet.tsx` for the sheet anatomy. No existing sheet offers a recurring/one-time choice with an interval input.
 
 ## 5. Code Shape
@@ -193,11 +194,12 @@ type LabelInput struct {
     IntervalDays int    // required when recurring, 1..366
 }
 
-func (service *PaymentLabelService) Label(ctx context.Context, account string, paymentID uint, input LabelInput) (model.Transfer, error)
-func (service *PaymentLabelService) Unlabel(ctx context.Context, account string, paymentID uint) error
+// BillsService owns the derivation, so the label lives here too.
+func (service *BillsService) LabelPayment(ctx context.Context, account string, paymentID uint, input LabelInput) (model.Transfer, error)
+func (service *BillsService) UnlabelPayment(ctx context.Context, account string, paymentID uint) error
 ```
 
-`Label` loads the transfer by id, rejects one that does not belong to the account, validates `kind` and `intervalDays`, then in one transaction writes the four columns and — only for `recurring` — upserts the derived bill keyed by the payment id. `Unlabel` clears the columns and deletes that bill. No code path creates a bill without a labelled payment.
+`LabelPayment` loads the transfer by id, rejects one that does not belong to the account, validates `kind` and `intervalDays`, then in one transaction writes the four columns and — only for `recurring` — upserts the derived bill keyed by the payment id. `UnlabelPayment` clears the columns and deletes that bill. No code path creates a bill without a labelled payment.
 
 ## 6. UI/UX Changes
 
