@@ -2,13 +2,14 @@
 
 | | |
 |---|---|
-| **Version** | 1.5 |
+| **Version** | 1.6 |
 | **Status** | Draft for review |
 | **Date Created** | 2026-12-09 |
 | **Last Updated** | 2026-12-09 |
 
 | Version | Date | Change |
 |---|---|---|
+| 1.6 | 2026-12-09 | Owner correction: the relay reads the log from the receipt it already waits for, so `log_index` is always known at write time. The NULL placeholder and the partial index are gone; identity is `UNIQUE (tx_hash, log_index)` for every row. |
 | 1.5 | 2026-12-09 | Owner correction: the relay may write. The rule is one row per payment, not one writer. §3.0 replaces "indexer is the only writer" with the merge order: the relay inserts immediately after confirmation, the indexer completes the same row instead of inserting a second one, and the unique indexes make a duplicate impossible. |
 | 1.4 | 2026-12-09 | Owner decision, planned and not yet implemented: the one table is `transfers`, not a new `payments` table, and there is no new repository. The indexer is the only writer of rows; the relay only returns a view; `ReceiptRepository` is deleted and a receipt becomes `transfer.Receipt()`. No code is written until this version is approved. |
 | 1.3 | 2026-12-09 | Owner decision: a payment is either `recurring` or `one_time`; the prepaid kind is removed from the schema, the UI, the DoD and the open decisions. |
@@ -58,28 +59,35 @@ CREATE UNIQUE INDEX transfers_digest ON transfers (receipt_digest) WHERE receipt
 
 `receipt_digest` already existed. A plain transfer keeps it null and `status='no_receipt'`; a router payment gets the attestation filled in.
 
-**Two writers, one row.** The relay writes immediately after the transaction confirms, because it already knows the terms and does not have to wait for the indexer's poll. The indexer completes the same row instead of creating another one. The ordering rule is what makes that safe:
+**The relay writes a complete row.** It already waits for the transaction receipt, so it reads the logs of that receipt and takes the `Transfer` log — the one whose `to` and `amount` match the payment — to get `log_index`, `block_number` and `block_time`. Nothing has to be guessed or completed later.
 
 ```text
 relay, after sendLegacy returns:
-  INSERT transfers (tx_hash, receipt_digest, account, to, amount, merchant_id,
-                     category, items_hash, issued_at, decision_hash, signer,
-                     agent_id, key_hash, status='verified', kind='payment',
-                     log_index = the ReceiptPaid log's index if it can be read, else 0)
-  ON CONFLICT (receipt_digest) DO NOTHING
+  receipt := TransactionReceipt(tx_hash)
+  transferLog := the Transfer log in receipt where to == payment.to && amount == payment.amount
+  INSERT transfers (
+      tx_hash, log_index = transferLog.Index, block_number, block_time,
+      from_address = account, to_address = to, amount,
+      receipt_digest, account, merchant_id, category, items_hash, issued_at,
+      decision_hash, signer, agent_id, key_hash, status='verified', kind='payment')
+  ON CONFLICT (tx_hash, log_index) DO UPDATE only the attestation columns
 
 indexer, per Transfer log:
-  FindMatch(tx_hash, from, to, amount)
-    found  -> UpdateChainPosition(row, block_number, log_index, block_time)   -- completes it
-    absent -> INSERT ... ON CONFLICT (tx_hash, log_index) DO NOTHING          -- plain transfer
+  INSERT ... ON CONFLICT (tx_hash, log_index) DO UPDATE
+      only columns that are still null — never receipt_digest or any attestation field
 
 indexer, per ReceiptPaid log:
-  FindMatch(tx_hash, account, to, amount)
-    found  -> UpsertAttestation(row) only where receipt_digest IS NULL       -- fills, never overwrites
-    absent -> skip; the transfer log for this tx is processed first in the same range
+  FindMatch(tx_hash, account, to, amount) -> attach attestation where receipt_digest IS NULL
 ```
 
-Guards: `UNIQUE (receipt_digest) WHERE receipt_digest IS NOT NULL` and `UNIQUE (tx_hash, log_index) WHERE log_index > 0`. A relay row with `log_index = 0` is matched and completed by the indexer through `FindMatch`, not inserted again — that lookup is the existing behaviour that already fixed the earlier double-count.
+Identity is plain and total:
+
+```sql
+UNIQUE (tx_hash, log_index)
+UNIQUE (receipt_digest) WHERE receipt_digest IS NOT NULL
+```
+
+The relay's row and the indexer's row are the same key, so whichever arrives first, the second one updates it. A plain transfer never goes through the relay, so the indexer creates that row and there is nothing to merge.
 
 **Backfill.** `bootstrap.Migrate` copies the old `receipts` rows onto their transfers (`UPDATE … FROM receipts` matched on tx hash, recipient and amount, guarded by `receipt_digest IS NULL`) before the unique index is created. The `receipts` table is left in place as a rollback path for one release and is no longer read or written by the application.
 
