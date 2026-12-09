@@ -2,14 +2,14 @@
 
 | | |
 |---|---|
-| **Version** | 2.3 |
+| **Version** | 2.4 |
 | **Status** | Draft for review |
 | **Date Created** | 2026-12-08 |
 | **Last Updated** | 2026-12-08 |
 
 | Version | Date | Change |
 |---|---|---|
-| 2.3 | 2026-12-08 | §10.5 rewritten to the owner's rule: a bill exists only because a payment was labelled recurring. Manual bill creation and `bill_only` are removed from the plan; prepaid produces a subscription record with no bill; relabelling and deleting a label are specified so a wrong label is repairable. |
+| 2.3 | 2026-12-09 | §10.5 rewritten to the owner's rule: a bill exists only because a payment was labelled recurring. Manual bill creation and `bill_only` are removed from the plan; prepaid produces a subscription record with no bill; relabelling and deleting a label are specified so a wrong label is repairable. |
 | 2.2 | 2026-12-08 | Bills can be created by the owner. §10.5 records the gap (only `accept` could create a row, and detection needs two payments a month apart) and the two owner-driven paths, including the payout rule that makes a bill payable by the agent. |
 | 2.1 | 2026-12-08 | Two reports from use. §10.4: the summary tool returned raw base units, so the agent quoted `1000000` instead of `1 tUSD8`; it now carries `symbol`, `decimals` and ready-to-quote `*Text` fields read from the token itself. §10.3: each role's reasoning is kept separate, so the analyzer's thinking no longer blends into the supervisor's. |
 | 2.0 | 2026-12-08 | The model's own reasoning is now part of the turn. §10.3 records that the provider streams `reasoning_content`, that eino keeps it in the message extra (`GetReasoningContent`), and that it is forwarded as `thinking` frames and stored per message. No static progress sentence remains in the chat surface. |
@@ -1609,61 +1609,6 @@ MonthInText  = …
 
 Reasoning is now grouped by role in the message: `thinking: [{role, text}]`, rendered as labelled sections. The supervisor's thinking explains the route; the analyzer's thinking stays in its own block instead of continuing the supervisor's paragraph.
 
-### 10.5 A bill is born from a labelled payment, and nowhere else
+### 10.5 Moved
 
-**The rule.** The owner labels a **payment**. A recurring label creates a bill. There is no manual bill creation, no "add bill" form, and no bill without a payment behind it. A bill that cannot point at the payment that justified it is exactly the kind of claim this product must not make.
-
-**Why it has to be the payment.** Detection alone needs two verified receipts 20–45 days apart, so a new account has an empty Bills page and no way to fill it. The owner, however, knows after the first payment whether it is monthly, prepaid, or one-time. That knowledge belongs to the payment row, not to a form that invents an obligation.
-
-**Model.**
-
-```text
-payment_labels
-  id, account
-  ref            -- receipt digest when there is one, else tx hash + log index
-  payee, merchant_id?, amount, paid_at
-  kind           -- 'recurring' | 'prepaid' | 'one_time'
-  interval_days  -- required for recurring (1..366)
-  period_end     -- required for prepaid
-  source         -- always 'owner'; a detection accept writes 'owner' too
-  unique (account, ref)
-```
-
-| Label | Produces | Agent can pay? |
-|---|---|---|
-| `recurring`, interval N | one bill, `next_due = paid_at + N days`, `interval_days = N` | yes, when due and the payee is a smart account |
-| `prepaid`, period end E | a subscription record with `period_end = E`; **no bill**, no renewal | no payment to make |
-| `one_time` | nothing beyond the label; the payment stays a payment | no |
-
-**Endpoints.**
-
-```text
-POST   /customer/payments/:ref/label   { kind, intervalDays?, periodEnd? }
-DELETE /customer/payments/:ref/label
-GET    /customer/payments/labels
-```
-
-`POST` is idempotent on `(account, ref)`: labelling the same payment twice returns the same record, and relabelling replaces the previous label instead of creating a second bill. `DELETE` removes the label and the bill it created, so a wrong label is repairable instead of permanent.
-
-**Interaction with detection.** The detector may still propose a candidate. Accepting it writes a `payment_labels` row with `source: owner` and then the bill — the same path as a hand label, not a separate one. Detection never writes a label by itself, and never changes `kind`, `interval_days` or `next_due` that the owner set.
-
-**Payee rule.** A labelled payment whose payee has no contract code is still stored, but its bill carries `payable: false`, because the router refuses a payout that is not a smart account (`PayoutNotSmartAccount`). The UI says "the agent cannot pay this address" rather than offering a payment that would revert.
-
-**Where it appears.** Bills lists only bills derived from recurring labels. Subscriptions lists labels of kind `recurring` and `prepaid`, with the usage column reading "no usage data" unless an attestation exists. One dataset, two views.
-
-**Definition of Done.**
-
-1. A recurring label on one payment produces exactly one bill with `next_due = paid_at + interval_days`, visible on Bills without a reload after accept.
-2. Labelling the same payment twice produces one bill; relabelling changes the existing one; deleting the label deletes its bill.
-3. No endpoint and no UI exists that creates a bill without a payment reference.
-4. A prepaid label creates no bill and never appears as a renewal.
-5. A label whose payee is not a contract is stored and shown as `payable: false`, with no pay action offered.
-6. `go test ./...`, `npx tsc --noEmit` and `npx next build` pass; the new tests cover the four cases above.
-
-**Verification.**
-
-```bash
-cd backend && go test ./src/tests/... -run 'Label|Bill' -count=1
-curl -sX POST localhost:8080/api/v1/customer/payments/$REF/label -d '{"kind":"recurring","intervalDays":30}'
-curl -s localhost:8080/api/v1/customer/bills
-```
+The billing side of this work lives in `0009-payment-labels.md`. It was appended here first and did not belong: labelling a payment and deriving a bill from it is a payments feature, not an agent feature.
