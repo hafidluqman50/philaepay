@@ -59,6 +59,8 @@ CREATE UNIQUE INDEX transfers_digest ON transfers (receipt_digest) WHERE receipt
 
 **One writer.** The indexer reads both logs of a transaction — the `Transfer` log and the `ReceiptPaid` log — and writes exactly one row: transfers are stored first, then the attestation is attached to the matching row by `(tx_hash, from, to, amount)`. The relay writes nothing and only returns the view, which is what removed the double-count at its root. `UpsertAttestation` is the single function allowed to write those columns.
 
+**Supabase.** The migration runs there through `bootstrap.Migrate` — deterministic SQL, not dashboard edits — over the session-pooler connection. Because production has real rows, the count comparison in DoD 9 is mandatory: per account and per month, the new single-table numbers must equal what the statement produced before the cutover, or the release is not cut and `receipts` stays.
+
 **Backfill.** `bootstrap.Migrate` copies the old `receipts` rows onto their transfers (`UPDATE … FROM receipts` matched on tx hash, recipient and amount, guarded by `receipt_digest IS NULL`) before the unique index is created. The `receipts` table is left in place as a rollback path for one release and is no longer read or written by the application.
 
 ### 3.1 The rule
