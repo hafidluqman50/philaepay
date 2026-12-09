@@ -259,4 +259,4 @@ cd frontend && npx tsc --noEmit && npx next build
 | ID | Decision | Blocks | Proposal |
 |---|---|---|---|
 | D-1 | What identifies a payment | `ref` format, indexes | **Resolved by §3.0: `transfers.id`.** The label is written on that row; the digest and the tx hash stay available beside it. |
-| D-2 | Relabel: replace the existing terms, or refuse and require unlabel first | the POST contract | Replace. A wrong label should be one action to fix. |
+| D-2 | Relabel: replace the existing terms, or refuse and require unlabel first | the PUT contract | Replace. A wrong label should be one action to fix. |
