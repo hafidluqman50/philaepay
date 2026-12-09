@@ -6,8 +6,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import jsQR from 'jsqr';
 import { addressHref, payeeHref, toPayeeTarget } from '@/components/pay/payees';
 import { Screen } from '@/components/Screen';
+import { ErrorState } from '@/components/state/ErrorState';
+import { PageSkeleton, SkeletonBlock } from '@/components/state/PageSkeleton';
 import { useAuthGuard } from '@/hooks/useAuth';
 import { usePayees } from '@/hooks/queries';
+import { usePageState } from '@/hooks/usePageState';
 import { parsePaymentQr } from '@/lib/qr';
 
 const corner = 'absolute h-[22px] w-[22px] border-red';
@@ -18,7 +21,10 @@ export default function Scan() {
     const ready = useAuthGuard();
     const router = useRouter();
     const payees = usePayees();
-    const targets = useMemo(() => (payees.data ?? []).map(toPayeeTarget), [payees.data]);
+    // The shop list decides which name a scanned QR resolves to, so it gets the
+    // same four states as any other page; the camera is the page's own state.
+    const payeesState = usePageState(payees);
+    const targets = useMemo(() => (payeesState.kind === 'ready' ? payeesState.data : []).map(toPayeeTarget), [payeesState]);
     const videoRef = useRef<HTMLVideoElement>(null);
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const inputRef = useRef<HTMLInputElement>(null);
@@ -128,10 +134,6 @@ export default function Scan() {
         };
     }, [attempt]);
 
-    if (!ready) {
-        return null;
-    }
-
     const upload = async (file: File) => {
         setError('');
         const url = URL.createObjectURL(file);
@@ -166,6 +168,16 @@ export default function Scan() {
         }
     };
 
+    const retry = () => {
+        setError('');
+        setStatus('starting');
+        setAttempt((value) => value + 1);
+    };
+
+    if (!ready) {
+        return <PageSkeleton variant="scan" />;
+    }
+
     return (
         <Screen nav={false}>
             <div className="flex h-full flex-col bg-black">
@@ -175,6 +187,12 @@ export default function Scan() {
                 </div>
 
                 <div className="relative mx-22 mt-4 h-[360px] overflow-hidden rounded-card bg-[#0d0d0d]">
+                    {status === 'starting' ? (
+                        <div className="absolute inset-0 flex flex-col items-center justify-center gap-12">
+                            <SkeletonBlock h={22} w={148} tone="sheet" />
+                            <SkeletonBlock h={14} w={196} tone="sheet" />
+                        </div>
+                    ) : null}
                     <video
                         ref={videoRef}
                         autoPlay
@@ -182,16 +200,25 @@ export default function Scan() {
                         muted
                         playsInline
                     />
-                    {status !== 'scanning' ? (
-                        <div className="absolute inset-0 flex items-center justify-center bg-black/55 px-24 text-center text-[14px] leading-[1.45] text-soft">
-                            {status === 'starting' ? 'Starting camera…' : status === 'error' ? error : status === 'result' ? 'QR found. Opening payment…' : 'Point the camera at a QR code.'}
+                    {status === 'error' ? (
+                        <div className="absolute inset-0 flex items-center justify-center bg-black/80">
+                            <ErrorState compact message={error} onRetry={retry} />
                         </div>
                     ) : null}
-                    <div className={`${corner} left-[14%] top-[10%] border-l-[3px] border-t-[3px]`} />
-                    <div className={`${corner} right-[14%] top-[10%] border-r-[3px] border-t-[3px]`} />
-                    <div className={`${corner} bottom-[10%] left-[14%] border-b-[3px] border-l-[3px]`} />
-                    <div className={`${corner} bottom-[10%] right-[14%] border-b-[3px] border-r-[3px]`} />
-                    {status === 'scanning' ? <div className="scanl top-[48%]" /> : null}
+                    {status === 'result' ? (
+                        <div className="absolute inset-0 flex items-center justify-center bg-black/70 px-24 text-center text-[14px] leading-[1.45] text-soft">
+                            QR found. Opening payment…
+                        </div>
+                    ) : null}
+                    {status === 'scanning' ? (
+                        <>
+                            <div className={`${corner} left-[14%] top-[10%] border-l-[3px] border-t-[3px]`} />
+                            <div className={`${corner} right-[14%] top-[10%] border-r-[3px] border-t-[3px]`} />
+                            <div className={`${corner} bottom-[10%] left-[14%] border-b-[3px] border-l-[3px]`} />
+                            <div className={`${corner} bottom-[10%] right-[14%] border-b-[3px] border-r-[3px]`} />
+                            <div className="scanl top-[48%]" />
+                        </>
+                    ) : null}
                     <canvas ref={canvasRef} className="hidden" />
                 </div>
 
@@ -201,10 +228,24 @@ export default function Scan() {
                     </div>
                     {status === 'scanning' && !error ? <div className="text-[13px] leading-[normal] text-muted">Camera is live. Hold the QR steady inside the frame.</div> : null}
                     {error && status === 'scanning' ? <div className="text-[13px] leading-[normal] text-red-text">{error}</div> : null}
+                    {payeesState.kind === 'loading' ? (
+                        <div className="text-[13px] leading-[normal] text-muted">Reading shops…</div>
+                    ) : null}
+                    {payeesState.kind === 'ready' && payeesState.stale ? (
+                        <div className="text-[13px] leading-[normal] text-muted">Shops could not refresh; a scanned address still works.</div>
+                    ) : null}
+                    {payeesState.kind === 'error' ? (
+                        <div className="flex items-center justify-between gap-8 text-[13px] leading-[normal] text-red-text">
+                            <span className="min-w-0 flex-1">{payeesState.message}</span>
+                            <button className="shrink-0 cursor-pointer border-0 bg-transparent p-0 font-[600] text-[12px] tracking-[.4px] text-soft" onClick={payeesState.retry} type="button">
+                                Retry
+                            </button>
+                        </div>
+                    ) : null}
                     <div className="flex-1" />
                     <button className="b bg" onClick={() => inputRef.current?.click()} type="button">Upload QR image</button>
                     {status === 'error' ? (
-                        <button className="b bg" onClick={() => { setError(''); setStatus('starting'); setAttempt((value) => value + 1); }} type="button">Retry camera</button>
+                        <button className="b bg" onClick={retry} type="button">Retry camera</button>
                     ) : null}
                     <input
                         ref={inputRef}

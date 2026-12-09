@@ -7,9 +7,15 @@ import { AccountSwitcher } from '@/components/AccountSwitcher';
 import { DebitCard } from '@/components/DebitCard';
 import { Screen } from '@/components/Screen';
 import { Toast } from '@/components/Overlay';
+import { EmptyState } from '@/components/state/EmptyState';
+import { ErrorState } from '@/components/state/ErrorState';
+import { Money } from '@/components/state/money';
+import { PageSkeleton } from '@/components/state/PageSkeleton';
+import { StaleBanner } from '@/components/state/StaleBanner';
 import { useAuthGuard, useLogout } from '@/hooks/useAuth';
 import { useAccount, useAccountStatus, useActivity, useDecide, useFindings, useSession, useStatement } from '@/hooks/queries';
-import { currentMonth, relativeTime, shortAddress } from '@/lib/format';
+import { usePageState } from '@/hooks/usePageState';
+import { currentMonth, formatToken, relativeTime, shortAddress } from '@/lib/format';
 import { PRIMARY_ADDRESS_INDEX_KEY } from '@/lib/recovery';
 
 const MONTH = currentMonth();
@@ -21,10 +27,6 @@ const primary = 'flex min-h-48 items-center justify-center gap-8 rounded-button 
 const ghost = 'flex min-h-48 items-center justify-center gap-8 rounded-button bg-transparent px-16 font-[600] text-[14px] tracking-[.4px] text-ink shadow-[inset_0_0_0_1px_#666] transition hover:bg-surface active:scale-[.97]';
 
 const recentRow = 'flex w-full cursor-pointer items-center justify-between gap-12 border-b border-hairline py-14 text-left transition hover:bg-sheet';
-
-const twoDecimals = (value: number) => (value / 1_000_000).toFixed(2);
-
-const receiptAmount = (value: number) => (value / 1_000_000).toFixed(3).replace(/0$/, '');
 
 const longMonth = (value: string) => {
     const [year, month] = value.split('-').map(Number);
@@ -41,6 +43,9 @@ export default function Home() {
     const statement = useStatement(MONTH);
     const decision = useDecide();
     const logout = useLogout();
+    // `home` decides what counts as empty for itself: no account is the fact the
+    // user can act on, not a short activity list.
+    const state = usePageState([account, activity], { isEmpty: (data) => !data.address });
     const [toast, setToast] = useState('');
     const [cardIdx, setCardIdx] = useState(0);
     const [accountsOpen, setAccountsOpen] = useState(false);
@@ -53,10 +58,6 @@ export default function Home() {
         const timer = window.setTimeout(() => setToast(''), 2600);
         return () => window.clearTimeout(timer);
     }, [toast]);
-
-    if (!ready) {
-        return null;
-    }
 
     const finding = findings.data?.find((item) => item.kind === 'unused_subscription');
     const handleDecision = async (action: 'stop' | 'keep') => {
@@ -88,13 +89,46 @@ export default function Home() {
     const verification = useAccountStatus(accountAddress);
     const verificationStatus = verification.data?.status ?? 'unknown';
 
+    if (!ready || state.kind === 'loading') {
+        return <PageSkeleton variant="home" />;
+    }
+
+    if (state.kind === 'error') {
+        return (
+            <Screen>
+                <header className="flex items-center justify-between gap-12 px-22 pt-24">
+                    <span className="font-[600] text-[18px]">Philae<span className="text-red">Pay</span></span>
+                </header>
+                <ErrorState message={state.message} onRetry={state.retry} />
+            </Screen>
+        );
+    }
+
+    if (state.kind === 'empty') {
+        return (
+            <Screen>
+                <header className="flex items-center justify-between gap-12 px-22 pt-24">
+                    <span className="font-[600] text-[18px]">Philae<span className="text-red">Pay</span></span>
+                </header>
+                <EmptyState
+                    action={<Link className={`${primary} bg-red text-white hover:bg-red-hover`} href="/app/onboarding/seed">Create a wallet</Link>}
+                    hint="An account holds your tUSD8 and signs every payment on this device."
+                    reason={state.reason}
+                    title="No account yet"
+                />
+            </Screen>
+        );
+    }
+
+    const data = state.data;
     const monthLine = statement.data
-        ? `${longMonth(statement.data.month)} · out ${twoDecimals(statement.data.out)} · in ${twoDecimals(statement.data.in)}`
+        ? `${longMonth(statement.data.month)} · out ${formatToken(statement.data.out)} · in ${formatToken(statement.data.in)}`
         : '—';
 
     return (
         <Screen>
             <Toast message={toast} />
+            {state.stale ? <StaleBanner onRetry={state.retry} /> : null}
             {verificationStatus === 'pending' || verificationStatus === 'failed' ? (
                 <div className="mx-22 mt-16 flex items-start gap-10 rounded-card bg-sheet px-14 py-12 shadow-[inset_0_0_0_1px_#303030]">
                     <span className="mt-[2px] h-[8px] w-[8px] shrink-0 rounded-pill bg-muted" />
@@ -140,7 +174,7 @@ export default function Home() {
                 >
                     <span className="flex min-w-0 flex-col gap-2">
                         <span className="font-[600] text-[15px]">{accountLabel}</span>
-                        <span className="font-mono text-[12px] text-muted">{accountAddress ? shortAddress(accountAddress) : '—'}</span>
+                        <span className="font-mono text-[12px] text-muted">{data.address ? shortAddress(data.address) : '—'}</span>
                     </span>
                     <span className="text-[13px] font-[600] tracking-[.4px] text-soft">Switch ›</span>
                 </button>
@@ -152,7 +186,7 @@ export default function Home() {
                             onScroll={onCardScroll}
                             ref={rail}
                         >
-                            <DebitCard balance={account.data?.balance ?? 0} address={account.data?.address ?? ''} variant="main" />
+                            <DebitCard balance={data.balance} address={data.address} variant="main" />
                             <DebitCard session={session.data ?? undefined} variant="agent" />
                             <DebitCard variant="physical" />
                         </div>
@@ -187,30 +221,43 @@ export default function Home() {
 
                     <div className="font-[600] text-[12px] uppercase tracking-[.6px] text-muted">Recent</div>
 
-                    <div>
-                        {activity.data?.slice(0, 5).map((item, index) => {
-                            const row = (
-                                <>
-                                    <div>
-                                        <div className="font-[600] text-[15px]">{item.counterparty}</div>
-                                        <div className="text-[13px] text-muted">{relativeTime(item.time)}</div>
-                                    </div>
-                                    <div className="flex flex-col items-end gap-4">
-                                        <span className={item.kind === 'in' || item.kind === 'topup' ? 'text-[16px] text-green-text' : 'text-[16px]'}>
-                                            {item.kind === 'out' ? '−' : '+'}{receiptAmount(item.amount)}
-                                        </span>
-                                        {item.status === 'verified' ? <span className="rounded-tag bg-green-tag px-8 py-[3px] text-[11px] font-[600] tracking-[.4px] text-green-text">Verified</span> : null}
-                                        {item.status === 'no_receipt' ? <span className="rounded-tag px-8 py-[3px] text-[11px] font-[600] tracking-[.4px] text-muted shadow-[inset_0_0_0_1px_#666]">No receipt</span> : null}
-                                    </div>
-                                </>
-                            );
-                            return item.digest ? (
-                                <Link key={index} className={recentRow} href={`/app/receipts/${item.digest}`}>{row}</Link>
-                            ) : (
-                                <button key={index} className={recentRow} onClick={() => setToast('This transfer has no merchant receipt.')} type="button">{row}</button>
-                            );
-                        })}
-                    </div>
+                    {activity.data?.length ? (
+                        <div>
+                            {activity.data.slice(0, 5).map((item, index) => {
+                                const row = (
+                                    <>
+                                        <div>
+                                            <div className="font-[600] text-[15px]">{item.counterparty}</div>
+                                            <div className="text-[13px] text-muted">{relativeTime(item.time)}</div>
+                                        </div>
+                                        <div className="flex flex-col items-end gap-4">
+                                            <span className="text-[16px]">
+                                                <span className={item.kind === 'in' || item.kind === 'topup' ? 'text-green-text' : 'text-ink'}>
+                                                    {item.kind === 'out' ? '−' : '+'}
+                                                </span>
+                                                <Money micros={item.amount} tone={item.kind === 'in' || item.kind === 'topup' ? 'green' : 'ink'} />
+                                            </span>
+                                            {item.status === 'verified' ? <span className="rounded-tag bg-green-tag px-8 py-[3px] text-[11px] font-[600] tracking-[.4px] text-green-text">Verified</span> : null}
+                                            {item.status === 'no_receipt' ? <span className="rounded-tag px-8 py-[3px] text-[11px] font-[600] tracking-[.4px] text-muted shadow-[inset_0_0_0_1px_#666]">No receipt</span> : null}
+                                        </div>
+                                    </>
+                                );
+                                return item.digest ? (
+                                    <Link key={index} className={recentRow} href={`/app/receipts/${item.digest}`}>{row}</Link>
+                                ) : (
+                                    <button key={index} className={recentRow} onClick={() => setToast('This transfer has no merchant receipt.')} type="button">{row}</button>
+                                );
+                            })}
+                        </div>
+                    ) : (
+                        <EmptyState
+                            action={<Link className={`${primary} bg-red text-white hover:bg-red-hover`} href="/app/pay">Pay someone</Link>}
+                            compact
+                            hint="Your first transfer shows up here with its receipt."
+                            reason="no-rows"
+                            title="No activity yet"
+                        />
+                    )}
                 </div>
             </div>
             <AccountSwitcher

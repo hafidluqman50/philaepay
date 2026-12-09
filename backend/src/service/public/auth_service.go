@@ -96,6 +96,13 @@ func (service *AuthService) WalletLogin(ctx context.Context, address string, non
 	return TokenView{Token: token}, nil
 }
 
+// Verify is the one entry point other packages use to check an ML-DSA-65
+// signature against an on-chain PK_HASH. It delegates to the exact routine
+// wallet login uses, so an approval and a login are verified by the same code.
+func (service *AuthService) Verify(publicKey string, message string, signature string, expectedKeyHash common.Hash) bool {
+	return verifyMlDsaSignature(publicKey, message, signature, expectedKeyHash)
+}
+
 func verifyMlDsaSignature(publicKey string, message string, signature string, expectedKeyHash common.Hash) bool {
 	keyBytes, err := hex.DecodeString(strings.TrimPrefix(publicKey, "0x"))
 	if err != nil {

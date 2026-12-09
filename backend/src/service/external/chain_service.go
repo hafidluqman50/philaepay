@@ -31,9 +31,20 @@ type Session struct {
 	DailyCap      uint64
 	TotalCap      uint64
 	SpentTotal    uint64
+	SpentToday    uint64
+	Day           uint64
+	AgentID       string
+	CategoryMask  uint32
 	ExpiresAt     time.Time
 	SessionKey    string
 	Merchants     []string
+}
+
+// SpentTodayMatches reports whether the session's daily counter belongs to the
+// same UTC day as now. The router resets spentToday on the first payment of a
+// new day, so a stale counter must not be trusted.
+func (session Session) SpentTodayMatches(now time.Time) bool {
+	return session.Day == uint64(now.UTC().Unix()/86400)
 }
 
 type Payment struct {
@@ -51,10 +62,25 @@ type Client interface {
 	Relay(ctx context.Context, payment RelayPayment) (string, error)
 	Merchant(ctx context.Context, merchantID uint64) (Merchant, error)
 	AccountKeyHash(ctx context.Context, account string) (common.Hash, error)
+	RevokeSession(ctx context.Context, account string, key string, nonce *big.Int, deadline uint64, signature []byte) (string, error)
+	TokenMeta(ctx context.Context) (string, uint8, error)
 	AccountVerifier(ctx context.Context, account string) (common.Address, error)
 	AccountAddress(ctx context.Context, pkHash string, salt string) (common.Address, error)
 	ExecuteAccount(ctx context.Context, call AccountCall) (string, error)
 	DeployAccount(ctx context.Context, pkHash string, salt string) (string, error)
+}
+
+// DigestReader is the slice of the chain the executor needs to obtain the two
+// digests from the contract instead of recomputing them in Go.
+type DigestReader interface {
+	PayDigest(ctx context.Context, payment RelayPayment) (common.Hash, error)
+	ReceiptDigestFor(ctx context.Context, payment RelayPayment) (common.Hash, error)
+}
+
+// SessionReader is the slice of the chain the executor reads its allowlist from.
+type SessionReader interface {
+	SessionMerchant(ctx context.Context, account string, sessionKey string, merchantID uint64) (bool, error)
+	SessionPayout(ctx context.Context, account string, sessionKey string, merchantID uint64) (common.Address, error)
 }
 
 type RPCClient struct {
@@ -74,6 +100,9 @@ type RPCClient struct {
 	accountABI  abi.ABI
 	tusd8ABI    abi.ABI
 	eth         *ethclient.Client
+	metaOnce     bool
+	metaSymbol   string
+	metaDecimals uint8
 }
 
 func NewClient(rpcURL string, router string, tusd8 string, sessionKey string) *RPCClient {
@@ -101,6 +130,68 @@ func NewClient(rpcURL string, router string, tusd8 string, sessionKey string) *R
 	client.eth, _ = ethclient.Dial(rpcURL)
 
 	return client
+}
+
+// TokenMeta reads the token's own symbol and decimals, so no number the agent
+// quotes has to guess either. Two view calls, cached per client because they
+// cannot change for a deployed token.
+func (client *RPCClient) TokenMeta(ctx context.Context) (string, uint8, error) {
+	if client.metaOnce {
+		return client.metaSymbol, client.metaDecimals, nil
+	}
+
+	metaABI, err := abi.JSON(strings.NewReader(`[
+		{"type":"function","name":"symbol","inputs":[],"outputs":[{"name":"","type":"string"}]},
+		{"type":"function","name":"decimals","inputs":[],"outputs":[{"name":"","type":"uint8"}]}
+	]`))
+	if err != nil {
+		return "", 0, err
+	}
+
+	symbolData, err := metaABI.Pack("symbol")
+	if err != nil {
+		return "", 0, err
+	}
+
+	symbolRaw, err := client.ethCall(ctx, client.tusd8, symbolData)
+	if err != nil {
+		return "", 0, err
+	}
+
+	var symbol string
+	if err := metaABI.UnpackIntoInterface(&symbol, "symbol", mustHex(symbolRaw)); err != nil {
+		return "", 0, err
+	}
+
+	decimalsData, err := metaABI.Pack("decimals")
+	if err != nil {
+		return "", 0, err
+	}
+
+	decimalsRaw, err := client.ethCall(ctx, client.tusd8, decimalsData)
+	if err != nil {
+		return "", 0, err
+	}
+
+	var decimals uint8
+	if err := metaABI.UnpackIntoInterface(&decimals, "decimals", mustHex(decimalsRaw)); err != nil {
+		return "", 0, err
+	}
+
+	client.metaOnce = true
+	client.metaSymbol = symbol
+	client.metaDecimals = decimals
+
+	return symbol, decimals, nil
+}
+
+func mustHex(value string) []byte {
+	body := strings.TrimPrefix(value, "0x")
+	decoded, err := hex.DecodeString(body)
+	if err != nil {
+		return nil
+	}
+	return decoded
 }
 
 func (client *RPCClient) Balance(ctx context.Context, address string) (uint64, error) {
@@ -131,7 +222,7 @@ func (client *RPCClient) Session(ctx context.Context, address string) (Session, 
 		return Session{}, ErrNotConfigured
 	}
 
-	data, err := client.routerABI.Pack("sessions", common.HexToAddress(address), common.HexToAddress(client.sessionKey))
+	data, err := client.routerABI.Pack("sessions", common.HexToAddress(address), common.HexToHash(client.sessionKey))
 	if err != nil {
 		return Session{}, err
 	}
@@ -231,6 +322,12 @@ func loadABI(abiJSON string) (abi.ABI, error) {
 	return abi.JSON(strings.NewReader(abiJSON))
 }
 
+// DecodeSession is the exported form of the router tuple decode, so the layout
+// can be asserted against the contract without a live RPC.
+func DecodeSession(result string, sessionKey string) (Session, error) {
+	return decodeSession(result, sessionKey)
+}
+
 func decodeSession(result string, sessionKey string) (Session, error) {
 	raw, err := hex.DecodeString(strings.TrimPrefix(result, "0x"))
 	if err != nil || len(raw) < 32 {
@@ -270,11 +367,15 @@ func decodeSession(result string, sessionKey string) (Session, error) {
 
 	return Session{
 		Active:        tupleWord(9).Sign() != 0,
+		AgentID:       common.BytesToHash(tupleWord(0).Bytes()).Hex(),
 		PerPaymentCap: tupleWord(1).Uint64(),
 		DailyCap:      tupleWord(2).Uint64(),
 		TotalCap:      tupleWord(3).Uint64(),
 		SpentTotal:    tupleWord(4).Uint64(),
+		CategoryMask:  uint32(tupleWord(5).Uint64()),
 		ExpiresAt:     time.Unix(int64(tupleWord(6).Uint64()), 0).UTC(),
+		Day:           tupleWord(7).Uint64(),
+		SpentToday:    tupleWord(8).Uint64(),
 		SessionKey:    sessionKey,
 		Merchants:     merchants,
 	}, nil
@@ -303,9 +404,9 @@ func (client *RPCClient) Relay(ctx context.Context, payment RelayPayment) (strin
 		return "", ErrNotConfigured
 	}
 
-	nonce, ok := new(big.Int).SetString(payment.Nonce, 10)
-	if !ok {
-		return "", fmt.Errorf("relay: invalid nonce")
+	pay, err := payment.payCall()
+	if err != nil {
+		return "", err
 	}
 
 	signature, err := hex.DecodeString(strings.TrimPrefix(payment.Signature, "0x"))
@@ -313,7 +414,23 @@ func (client *RPCClient) Relay(ctx context.Context, payment RelayPayment) (strin
 		return "", fmt.Errorf("relay: invalid signature")
 	}
 
-	pay := payCall{
+	data, err := client.routerABI.Pack("pay", pay, signature)
+	if err != nil {
+		return "", err
+	}
+
+	return client.sendLegacy(ctx, common.HexToAddress(client.router), data, 12_000_000)
+}
+
+// payCall builds the Pay tuple the router hashes and verifies. Relay and the two
+// digest readers share it so a payment and its digest can never disagree.
+func (payment RelayPayment) payCall() (payCall, error) {
+	nonce, ok := new(big.Int).SetString(payment.Nonce, 10)
+	if !ok {
+		return payCall{}, fmt.Errorf("relay: invalid nonce")
+	}
+
+	return payCall{
 		Account:       common.HexToAddress(payment.Account),
 		Signer:        common.HexToHash(payment.Signer),
 		MerchantID:    new(big.Int).SetUint64(payment.MerchantID),
@@ -326,15 +443,97 @@ func (client *RPCClient) Relay(ctx context.Context, payment RelayPayment) (strin
 		DecisionHash:  common.HexToHash(payment.DecisionHash),
 		Nonce:         nonce,
 		Deadline:      payment.Deadline,
-	}
-
-	data, err := client.routerABI.Pack("pay", pay, signature)
-	if err != nil {
-		return "", err
-	}
-
-	return client.sendLegacy(ctx, common.HexToAddress(client.router), data, 12_000_000)
+	}, nil
 }
+
+// PayDigest asks the router for the EIP-712 digest it will verify. The contract
+// is the only source: recomputing it in Go drifted from the deployed domain
+// version once already.
+func (client *RPCClient) PayDigest(ctx context.Context, payment RelayPayment) (common.Hash, error) {
+	return client.tupleDigest(ctx, "payDigest", payment)
+}
+
+// ReceiptDigestFor asks the router for receiptDigestFor(Pay).
+func (client *RPCClient) ReceiptDigestFor(ctx context.Context, payment RelayPayment) (common.Hash, error) {
+	return client.tupleDigest(ctx, "receiptDigestFor", payment)
+}
+
+func (client *RPCClient) tupleDigest(ctx context.Context, method string, payment RelayPayment) (common.Hash, error) {
+	if client.router == "" || client.eth == nil || len(client.routerABI.Methods) == 0 {
+		return common.Hash{}, ErrNotConfigured
+	}
+
+	pay, err := payment.payCall()
+	if err != nil {
+		return common.Hash{}, err
+	}
+
+	data, err := client.routerABI.Pack(method, pay)
+	if err != nil {
+		return common.Hash{}, err
+	}
+
+	result, err := client.ethCall(ctx, client.router, data)
+	if err != nil {
+		return common.Hash{}, err
+	}
+
+	if len(result) < 66 {
+		return common.Hash{}, fmt.Errorf("chain: %s returned no digest", method)
+	}
+
+	return common.HexToHash(result[:66]), nil
+}
+
+func (client *RPCClient) SessionMerchant(ctx context.Context, account string, sessionKey string, merchantID uint64) (bool, error) {
+	if client.router == "" || client.eth == nil || len(client.routerABI.Methods) == 0 {
+		return false, ErrNotConfigured
+	}
+
+	data, err := client.routerABI.Pack("sessionMerchant", common.HexToAddress(account), common.HexToHash(sessionKey), new(big.Int).SetUint64(merchantID))
+	if err != nil {
+		return false, err
+	}
+
+	result, err := client.ethCall(ctx, client.router, data)
+	if err != nil {
+		return false, err
+	}
+
+	raw := common.FromHex(result)
+	if len(raw) < 32 {
+		return false, fmt.Errorf("chain: invalid sessionMerchant response")
+	}
+
+	return new(big.Int).SetBytes(raw[:32]).Sign() != 0, nil
+}
+
+func (client *RPCClient) SessionPayout(ctx context.Context, account string, sessionKey string, merchantID uint64) (common.Address, error) {
+	if client.router == "" || client.eth == nil || len(client.routerABI.Methods) == 0 {
+		return common.Address{}, ErrNotConfigured
+	}
+
+	data, err := client.routerABI.Pack("sessionPayout", common.HexToAddress(account), common.HexToHash(sessionKey), new(big.Int).SetUint64(merchantID))
+	if err != nil {
+		return common.Address{}, err
+	}
+
+	result, err := client.ethCall(ctx, client.router, data)
+	if err != nil {
+		return common.Address{}, err
+	}
+
+	if len(result) < 66 {
+		return common.Address{}, fmt.Errorf("chain: invalid sessionPayout response")
+	}
+
+	return common.HexToAddress(result[:66]), nil
+}
+
+var (
+	_ DigestReader  = (*RPCClient)(nil)
+	_ SessionReader = (*RPCClient)(nil)
+)
 
 type Merchant struct {
 	MerchantID      uint64
@@ -347,6 +546,34 @@ type Merchant struct {
 // AccountKeyHash reads PK_HASH from the account contract. It binds an address to
 // the ML-DSA key that owns it, so a signature alone cannot claim someone else's
 // account.
+// RevokeSession submits the owner's signed session revoke. The owner signs the
+// router's sessionRevokeDigest on their device; the relayer only pays gas, so a
+// stolen relayer key still cannot revoke anything the owner did not sign.
+func (client *RPCClient) RevokeSession(ctx context.Context, account string, key string, nonce *big.Int, deadline uint64, signature []byte) (string, error) {
+	if client.rpcURL == "" || client.router == "" {
+		return "", ErrNotConfigured
+	}
+
+	type sessionRevoke struct {
+		Account  common.Address
+		Key      [32]byte
+		Nonce    *big.Int
+		Deadline uint64
+	}
+
+	data, err := client.routerABI.Pack("revokeSessionBySig", sessionRevoke{
+		Account:  common.HexToAddress(account),
+		Key:      common.HexToHash(key),
+		Nonce:    nonce,
+		Deadline: deadline,
+	}, signature)
+	if err != nil {
+		return "", err
+	}
+
+	return client.sendLegacy(ctx, common.HexToAddress(client.router), data, 300_000)
+}
+
 func (client *RPCClient) AccountKeyHash(ctx context.Context, account string) (common.Hash, error) {
 	if client.eth == nil || len(client.accountABI.Methods) == 0 {
 		return common.Hash{}, ErrNotConfigured
@@ -732,75 +959,6 @@ func TransferReceiptDigest(
 	}
 
 	return crypto.Keccak256Hash(packed), nil
-}
-
-func receiptDigest(
-	chainID *big.Int,
-	router common.Address,
-	merchantID *big.Int,
-	account common.Address,
-	to common.Address,
-	amount *big.Int,
-	category uint8,
-	itemsHash common.Hash,
-	issuedAt uint64,
-) (common.Hash, error) {
-	typehash := crypto.Keccak256Hash([]byte("PhilaePay.Receipt.v1(uint256 chainId,address router,uint256 merchantId,address account,address to,uint256 amount,uint8 category,bytes32 itemsHash,uint64 issuedAt)"))
-	args := abi.Arguments{
-		{Type: typeOf("bytes32")}, {Type: typeOf("uint256")}, {Type: typeOf("address")},
-		{Type: typeOf("uint256")}, {Type: typeOf("address")}, {Type: typeOf("address")},
-		{Type: typeOf("uint256")}, {Type: typeOf("uint8")}, {Type: typeOf("bytes32")},
-		{Type: typeOf("uint64")},
-	}
-
-	packed, err := args.Pack(typehash, chainID, router, merchantID, account, to, amount, category, itemsHash, issuedAt)
-	if err != nil {
-		return common.Hash{}, err
-	}
-
-	return crypto.Keccak256Hash(packed), nil
-}
-
-func payDigest(chainID *big.Int, router common.Address, payment payCall) (common.Hash, error) {
-	payTypehash := crypto.Keccak256Hash([]byte("Pay(address account,address signer,uint256 merchantId,address to,uint256 amount,uint8 category,bytes32 itemsHash,uint64 issuedAt,bytes32 receiptDigest,bytes32 decisionHash,uint256 nonce,uint64 deadline)"))
-	payArgs := abi.Arguments{
-		{Type: typeOf("bytes32")}, {Type: typeOf("address")}, {Type: typeOf("address")},
-		{Type: typeOf("uint256")}, {Type: typeOf("address")}, {Type: typeOf("uint256")},
-		{Type: typeOf("uint8")}, {Type: typeOf("bytes32")}, {Type: typeOf("uint64")},
-		{Type: typeOf("bytes32")}, {Type: typeOf("bytes32")}, {Type: typeOf("uint256")},
-		{Type: typeOf("uint64")},
-	}
-
-	structPacked, err := payArgs.Pack(
-		payTypehash, payment.Account, payment.Signer, payment.MerchantID, payment.To,
-		payment.Amount, payment.Category, payment.ItemsHash, payment.IssuedAt,
-		payment.ReceiptDigest, payment.DecisionHash, payment.Nonce, payment.Deadline,
-	)
-	if err != nil {
-		return common.Hash{}, err
-	}
-
-	domainTypehash := crypto.Keccak256Hash([]byte("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"))
-	domainArgs := abi.Arguments{
-		{Type: typeOf("bytes32")}, {Type: typeOf("bytes32")}, {Type: typeOf("bytes32")},
-		{Type: typeOf("uint256")}, {Type: typeOf("address")},
-	}
-
-	domainPacked, err := domainArgs.Pack(
-		domainTypehash,
-		crypto.Keccak256Hash([]byte("PhilaePay")),
-		crypto.Keccak256Hash([]byte("1")),
-		chainID,
-		router,
-	)
-	if err != nil {
-		return common.Hash{}, err
-	}
-
-	domain := crypto.Keccak256Hash(domainPacked)
-	payload := append([]byte{0x19, 0x01}, append(domain.Bytes(), crypto.Keccak256Hash(structPacked).Bytes()...)...)
-
-	return crypto.Keccak256Hash(payload), nil
 }
 
 func envOr(name string, fallback string) string {

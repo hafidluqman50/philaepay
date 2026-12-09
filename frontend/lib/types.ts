@@ -29,6 +29,7 @@ export type Bill = {
     name: string;
     amount: number;
     nextDue: string;
+    intervalDays: number;
     autopay: boolean;
     category: number;
     status: string;
@@ -57,6 +58,8 @@ export type Finding = {
     question: string;
     decisionId: number;
     actions: string[];
+    severity?: string;
+    numbers?: string[];
 };
 
 export type Decision = {
@@ -105,3 +108,84 @@ export type Payee = {
     initial: string;
     registered: boolean;
 };
+
+/**
+ * The agent's shapes. Every field is filled by the backend: the cards carry the
+ * checks, rows, caps and receipts the server computed, so a component never
+ * recomputes a limit or a number (0007 §5.14).
+ */
+export type AgentCheck = { label: string; value: string; passed: boolean };
+
+export type AgentCard = {
+    kind: 'evidence' | 'list' | 'approval' | 'refuse' | 'payment';
+    billId?: string;
+    checks?: AgentCheck[];
+    rows?: { name: string; who: string; amount: number }[];
+    count?: number;
+    total?: number;
+    cap?: number;
+    amount?: number;
+    reason?: string;
+    receipt?: Receipt;
+};
+
+export type AgentReply = {
+    reply: string;
+    questions: string[];
+    cards: AgentCard[];
+    findings: Finding[];
+    payment?: PayBillResult;
+    refusal?: string;
+};
+
+export type AgentChatInput = { message: string; history: { from: 'me' | 'agent'; text: string }[] };
+
+/** The object the owner's device produces by signing one message (0007 §5.10). */
+export type OwnerApproval = {
+    account: string;
+    billId: string;
+    amount: number;
+    nonce: string;
+    expiresAt: string;
+    signature: string;
+};
+
+export type PayBillInput = { billId: string; amount?: number; decisionId?: number; approval: OwnerApproval };
+
+export type PayBillResult = { receipt: Receipt; txHash: string };
+
+/** One recurring merchant found in verified receipts (0007 §5.8). */
+export type SubscriptionCandidate = {
+    merchantId: number;
+    billId?: string;
+    name: string;
+    amount: number;
+    intervalDays: number;
+    occurrences: number;
+    lastPaidAt: string;
+    nextDue: string;
+    existing: boolean;
+    receipts: string[];
+};
+
+export type AcceptSubscriptionInput = {
+    merchantId: number;
+    amount: number;
+    intervalDays: number;
+    nextDue: string;
+    name?: string;
+    category?: number;
+};
+
+/** The only standing authorization in the system (0007 §5.10.1). */
+export type PaymentGrant = {
+    id: number;
+    account: string;
+    billId: string;
+    cap: number;
+    expiresAt: string;
+    createdAt: string;
+    revokedAt?: string | null;
+};
+
+export type CreateGrantInput = { billId: string; cap: number; expiresAt: string; approval: OwnerApproval };

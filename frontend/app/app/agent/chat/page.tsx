@@ -8,45 +8,39 @@ import { payeeHref, toPayeeTarget } from '@/components/pay/payees';
 import { Screen } from '@/components/Screen';
 import { Toast } from '@/components/Overlay';
 import { useAuthGuard } from '@/hooks/useAuth';
-import { useActivity, useBills, useCreateDecision, useFindings, usePayees, useRunAnalyzer, useSession, useStatement } from '@/hooks/queries';
-import { currentMonth, DEMO_NOW, formatAmount, relativeDays } from '@/lib/format';
-import type { ActivityItem, Bill, Receipt, Session, Statement } from '@/lib/types';
+import { sendAgentMessageStream } from '@/lib/api';
+import { getVaultMeta } from '@/lib/vault';
+import { loadThread, newThreadId, saveThread, type ChatThread } from '@/lib/chatStore';
+import {
+    useAcceptSubscription,
+    useActivity,
+    useAgentChat,
+    useBills,
+    useCreateDecision,
+    useDetectSubscriptions,
+    useFindings,
+    usePayBill,
+    usePayees,
+    useSession,
+    useStatement,
+} from '@/hooks/queries';
+import { ApiError } from '@/lib/api';
+import { currentMonth, formatAmount } from '@/lib/format';
+import type { AgentCard, Bill, Receipt, SubscriptionCandidate } from '@/lib/types';
 
 const MONTH = currentMonth();
 
-type Check = { k: string; v: string };
+/** The exact sentence the approval card shows when the executor has no key. */
+const KEY_MISSING = 'My signing key is not set up, so I cannot pay this yet.';
 
-type Card =
-    | { kind: 'evidence'; billId: string }
-    | { kind: 'list' }
-    | { kind: 'instruction' }
-    | { kind: 'approval'; billId: string; checks: Check[] }
-    | { kind: 'refuse'; billId: string };
+type Message = ChatThread['messages'][number];
 
-type Message = {
-    id: number;
-    from: 'me' | 'agent';
-    text?: string;
-    card?: Card;
-};
-
-type Reply = Omit<Message, 'id'>;
-
-type ApprovalState = {
+type PayState = {
     ap: 'ask' | 'run' | 'done' | 'no';
-    step: number;
     receipt?: Receipt;
     error?: string;
+    keyMissing?: boolean;
 };
-
-type ChatData = {
-    bills: Bill[];
-    session: Session | null;
-    statement: Statement | null;
-    activity: ActivityItem[];
-};
-
-const CHIP_STATIC = ['What did I spend on subscriptions?', 'Remind me in 3 days if I spend more than I earn'];
 
 const three = (value: number) => (value / 1_000_000).toFixed(3);
 
@@ -55,28 +49,6 @@ const two = (value: number) => (value / 1_000_000).toFixed(2);
 const shortHash = (value: string) => (value.length > 10 ? `${value.slice(0, 6)}…${value.slice(-4)}` : value);
 
 const shortDate = (value: string) => new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-
-const unusedDays = (bill: Bill) =>
-    bill.lastUsedAt ? Math.max(0, Math.round((DEMO_NOW.getTime() - new Date(bill.lastUsedAt).getTime()) / 86_400_000)) : 0;
-
-const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '');
-
-const chargesFor = (bill: Bill, activity: ActivityItem[]): ActivityItem[] =>
-    activity
-        .filter((item) => {
-            if (item.kind !== 'out') {
-                return false;
-            }
-            const billName = normalize(bill.name);
-            const counterparty = normalize(item.counterparty);
-            return billName.length > 2 && counterparty.length > 2 && (billName.includes(counterparty) || counterparty.includes(billName));
-        })
-        .sort((left, right) => new Date(right.time).getTime() - new Date(left.time).getTime());
-
-const latestDay = (activity: ActivityItem[]): string => {
-    const times = activity.map((item) => new Date(item.time).getTime());
-    return times.length > 0 ? new Date(Math.max(...times)).toISOString().slice(0, 10) : '';
-};
 
 const cardStyle = { width: '100%', boxSizing: 'border-box' as const, background: '#303030', borderRadius: 8, padding: '14px 16px' };
 
@@ -91,7 +63,7 @@ const Field = ({ label, children }: { label: string; children: ReactNode }) => (
 
 const EvidenceCard = ({
     bill,
-    charge,
+    evidence,
     stopped,
     kept,
     busy,
@@ -100,7 +72,8 @@ const EvidenceCard = ({
     onKeep,
 }: {
     bill: Bill;
-    charge: ActivityItem | null;
+    /** Whether a signed receipt for this merchant was found in the owner's rows. */
+    evidence: { present: boolean; verified: boolean };
     stopped: boolean;
     kept: boolean;
     busy: boolean;
@@ -108,7 +81,7 @@ const EvidenceCard = ({
     onStop: () => void;
     onKeep: () => void;
 }) => {
-    const days = relativeDays(bill.nextDue);
+    const days = Math.max(0, Math.ceil((new Date(bill.nextDue).getTime() - Date.now()) / 86_400_000));
     const result = stopped
         ? { text: `Stopped. Decision recorded, no transaction sent. ${bill.name} will not renew.`, color: '#5fd28f' }
         : kept
@@ -123,8 +96,8 @@ const EvidenceCard = ({
                 <div className="kv">
                     <span style={{ color: '#969696' }}>Evidence</span>
                     <span style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                        {charge ? `Receipt from ${bill.name}` : 'No signed receipt on file'}
-                        {charge?.status === 'verified' ? <span className="ok">Verified</span> : null}
+                        {evidence.present ? `Receipt from ${bill.name}` : 'No signed receipt on file'}
+                        {evidence.present && evidence.verified ? <span className="ok">Verified</span> : null}
                     </span>
                 </div>
                 <Field label="Next charge">{three(bill.amount)} on {shortDate(bill.nextDue)}</Field>
@@ -144,11 +117,11 @@ const EvidenceCard = ({
     );
 };
 
-const ListCard = ({ rows, count }: { rows: { name: string; who: string; amount: number }[]; count: number }) => {
-    const total = rows.reduce((sum, row) => sum + row.amount, 0);
+const ListCard = ({ card }: { card: AgentCard }) => {
+    const rows = card.rows ?? [];
     return (
         <div style={cardStyle}>
-            <div className="ey">Subscriptions this month · {count} receipts</div>
+            <div className="ey">Subscriptions this month · {card.count ?? rows.length} receipts</div>
             <div style={{ marginTop: 8 }}>
                 {rows.map((row) => (
                     <div key={`${row.name}-${row.who}`} className="kv">
@@ -160,49 +133,61 @@ const ListCard = ({ rows, count }: { rows: { name: string; who: string; amount: 
                 ))}
                 <div className="kv" style={{ fontWeight: 600 }}>
                     <span>Total</span>
-                    <span>{three(total)}</span>
+                    <span>{three(card.total ?? rows.reduce((sum, row) => sum + row.amount, 0))}</span>
                 </div>
             </div>
         </div>
     );
 };
 
-const InstructionCard = ({ result, onSave, onCancel }: { result: 'saved' | 'cancelled' | undefined; onSave: () => void; onCancel: () => void }) => (
-    <div style={cardStyle}>
-        <div className="ey">Standing instruction</div>
-        <div style={{ fontSize: 15, lineHeight: 1.5, marginTop: 6 }}>
-            {'"If I spend more than I earn, remind me in 3 days which subscriptions to stop."'}
+/** A merchant the detector found that no bill covers yet. */
+const TrackCard = ({
+    candidate,
+    busy,
+    error,
+    tracked,
+    onTrack,
+}: {
+    candidate: SubscriptionCandidate;
+    busy: boolean;
+    error: string;
+    tracked: Bill | null;
+    onTrack: () => void;
+}) => (
+    <div style={{ ...cardStyle, boxShadow: 'inset 3px 0 0 #ff6b5e' }}>
+        <div className="ey" style={{ color: '#ff6b5e' }}>{candidate.name} · detected, not tracked</div>
+        <div style={{ marginTop: 8 }}>
+            <Field label="Charges">{candidate.occurrences} verified receipts</Field>
+            <Field label="Every">~{candidate.intervalDays} days</Field>
+            <Field label="Last">{three(candidate.amount)} on {shortDate(candidate.lastPaidAt)}</Field>
+            <Field label="Estimated next">{shortDate(tracked ? tracked.nextDue : candidate.nextDue)}</Field>
         </div>
-        <div className="kv" style={{ marginTop: 6 }}>
-            <span style={{ color: '#969696' }}>Can it stop or pay?</span>
-            <span>No, it only asks</span>
-        </div>
-        {result ? (
-            <div className="pop" style={{ marginTop: 12, fontSize: 13, color: result === 'saved' ? '#5fd28f' : '#969696' }}>
-                {result === 'saved' ? 'Saved for this chat only. I will only ask, never act on my own.' : 'Not saved.'}
+        {tracked ? (
+            <div className="pop" style={{ marginTop: 12, fontSize: 13, lineHeight: 1.45, color: '#5fd28f' }}>
+                Tracked. {tracked.name} renews {shortDate(tracked.nextDue)}.
             </div>
         ) : (
-            <div style={actionRow}>
-                <button className="b bp" onClick={onSave} type="button">Save</button>
-                <button className="b bg" onClick={onCancel} type="button">Cancel</button>
-            </div>
+            <>
+                <button className="b bp" disabled={busy} onClick={onTrack} style={{ marginTop: 12, width: '100%' }} type="button">
+                    Track this subscription
+                </button>
+                {error ? <div style={{ marginTop: 10, fontSize: 13, lineHeight: 1.45, color: '#ff6b5e' }}>{error}</div> : null}
+            </>
         )}
     </div>
 );
 
 const ApprovalCard = ({
     bill,
-    checks,
-    steps,
+    card,
     state,
     sessionKey,
     onApprove,
     onDecline,
 }: {
     bill: Bill;
-    checks: Check[];
-    steps: string[];
-    state: ApprovalState;
+    card: AgentCard;
+    state: PayState;
     sessionKey: string;
     onApprove: () => void;
     onDecline: () => void;
@@ -217,11 +202,11 @@ const ApprovalCard = ({
             <div style={{ fontWeight: 300, fontSize: 30 }}>{three(bill.amount)}</div>
         </div>
         <div style={{ marginTop: 8 }}>
-            {checks.map((check) => (
-                <div key={check.k} className="kv">
-                    <span style={{ color: '#969696' }}>{check.k}</span>
+            {(card.checks ?? []).map((check) => (
+                <div key={check.label} className="kv">
+                    <span style={{ color: '#969696' }}>{check.label}</span>
                     <span style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                        {check.v} <span style={{ color: '#5fd28f' }}>✓</span>
+                        {check.value} <span style={{ color: check.passed ? '#5fd28f' : '#ff6b5e' }}>{check.passed ? '✓' : '✕'}</span>
                     </span>
                 </div>
             ))}
@@ -229,28 +214,16 @@ const ApprovalCard = ({
         {state.ap === 'ask' ? (
             <>
                 <div style={actionRow}>
-                    <button className="b bp" onClick={onApprove} type="button">Approve and pay</button>
+                    <button className="b bp" disabled={state.keyMissing} onClick={onApprove} type="button">Approve and pay</button>
                     <button className="b bg" onClick={onDecline} type="button">Not now</button>
                 </div>
                 {state.error ? <div style={{ marginTop: 10, fontSize: 13, lineHeight: 1.45, color: '#ff6b5e' }}>{state.error}</div> : null}
             </>
         ) : null}
         {state.ap === 'run' ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 12, fontSize: 14 }}>
-                {steps.map((label, index) => (
-                    <div className="row" key={label} style={{ justifyContent: 'flex-start' }}>
-                        {state.step > index ? (
-                            <span className="pop" style={{ width: 18, height: 18, borderRadius: 9999, background: '#03904a', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11 }}>✓</span>
-                        ) : null}
-                        {state.step === index ? (
-                            <span className="spin" style={{ width: 14, height: 14, margin: 2, borderRadius: 9999, border: '2px solid #666', borderTopColor: '#da291c' }} />
-                        ) : null}
-                        {state.step < index ? (
-                            <span style={{ width: 14, height: 14, margin: 2, borderRadius: 9999, border: '2px solid #181818' }} />
-                        ) : null}
-                        <span style={{ color: state.step >= index ? '#fff' : '#666' }}>{label}</span>
-                    </div>
-                ))}
+            <div className="row" style={{ justifyContent: 'flex-start', marginTop: 12, fontSize: 14, gap: 10 }}>
+                <span className="spin" style={{ width: 14, height: 14, borderRadius: 9999, border: '2px solid #666', borderTopColor: '#da291c' }} />
+                <span>Signing with your key and sending the payment</span>
             </div>
         ) : null}
         {state.ap === 'done' && state.receipt ? (
@@ -277,21 +250,22 @@ const ApprovalCard = ({
 
 const RefuseCard = ({
     bill,
-    cap,
+    card,
     onPayMyself,
     onChangeLimits,
 }: {
     bill: Bill;
-    cap: number;
+    card: AgentCard;
     onPayMyself: () => void;
     onChangeLimits: () => void;
 }) => (
     <div style={{ ...cardStyle, boxShadow: 'inset 0 0 0 1px #666' }}>
         <div className="ey">Outside your limits</div>
         <div style={{ marginTop: 8 }}>
-            <Field label={`${bill.name} asks for`}><span style={{ color: '#ff6b5e' }}>{three(bill.amount)}</span></Field>
-            <Field label="Agent per-payment limit">{two(cap)}</Field>
+            <Field label={`${bill.name} asks for`}><span style={{ color: '#ff6b5e' }}>{three(card.amount ?? bill.amount)}</span></Field>
+            <Field label="Agent per-payment limit">{two(card.cap ?? 0)}</Field>
         </div>
+        <div style={{ marginTop: 8, fontSize: 13, lineHeight: 1.45, color: '#ff6b5e' }}>{card.reason}</div>
         <div style={actionRow}>
             <button className="b bg" onClick={onPayMyself} type="button">Pay it myself</button>
             <button className="b bg" onClick={onChangeLimits} type="button">Change limits</button>
@@ -299,127 +273,31 @@ const RefuseCard = ({
     </div>
 );
 
-const Typing = () => (
-    <div className="msg typing" style={{ alignSelf: 'flex-start', background: '#303030', borderRadius: 8, padding: '12px 14px', display: 'flex', gap: 4 }}>
-        <span />
-        <span />
-        <span />
-    </div>
-);
+/**
+ * The turn is one HTTP call, so the only honest thing to show is what the agent
+ * is doing in general plus how long it has been doing it. It never claims a
+ * phase it cannot observe.
+ */
+const Thinking = ({ label }: { label?: string }) => {
+    const [seconds, setSeconds] = useState(0);
 
-const findBillFor = (bills: Bill[], text: string): Bill | null => {
-    const value = normalize(text);
-    return bills.find((bill) => {
-        const name = normalize(bill.name);
-        return name.length > 2 && value.includes(name);
-    }) ?? null;
-};
+    useEffect(() => {
+        const timer = window.setInterval(() => setSeconds((value) => value + 1), 1000);
+        return () => window.clearInterval(timer);
+    }, []);
 
-const approvalChecks = (bill: Bill, data: ChatData): Check[] => {
-    const session = data.session;
-    const perPayment = session?.perPaymentCap ?? 0;
-    const daily = session?.dailyCap ?? 0;
-    const total = session?.totalCap ?? 0;
-    const spent = session?.spentTotal ?? 0;
-    const today = latestDay(data.activity);
-    const todaySpent = data.activity
-        .filter((item) => item.kind === 'out' && today !== '' && new Date(item.time).toISOString().slice(0, 10) === today)
-        .reduce((sum, item) => sum + item.amount, 0);
-    return [
-        { k: 'Per payment', v: `${three(bill.amount)} of ${two(perPayment)}` },
-        { k: 'Today', v: `${three(todaySpent)} of ${two(daily)}` },
-        { k: 'Total after this', v: `${three(spent + bill.amount)} of ${two(total)}` },
-        { k: 'Payout', v: `Pinned when you allowed ${bill.name}` },
-    ];
-};
-
-const answer = (text: string, data: ChatData): Reply[] => {
-    const value = text.toLowerCase();
-    const active = data.bills.filter((bill) => bill.status !== 'stopped');
-    const perPayment = data.session?.perPaymentCap ?? 0;
-    const revoked = data.session ? !data.session.active : false;
-
-    if (/remind|instruction|overspend|earn/.test(value)) {
-        return [
-            { from: 'agent', text: 'Got it. I will save this as a standing instruction:' },
-            { from: 'agent', card: { kind: 'instruction' } },
-        ];
-    }
-
-    if (/\bpay\b/.test(value)) {
-        const target = findBillFor(data.bills, value) ?? active[0] ?? null;
-        if (!target) {
-            return [{ from: 'agent', text: 'I could not match that to a bill in your account. Open Bills to see what I can pay.' }];
-        }
-        if (target.status === 'stopped') {
-            return [{ from: 'agent', text: `${target.name} is stopped, so there is nothing to pay. Turn autopay back on in Bills if you want it again.` }];
-        }
-        if (revoked) {
-            return [
-                {
-                    from: 'agent',
-                    text: `You revoked my payment access on Aevum, so I cannot pay ${target.name}. You can pay it yourself from Home. I can still remind you and answer questions.`,
-                },
-            ];
-        }
-        if (perPayment > 0 && target.amount > perPayment) {
-            return [
-                { from: 'agent', text: `I cannot. ${three(target.amount)} is above your ${two(perPayment)} per-payment limit, and the router on Aevum would reject it.` },
-                { from: 'agent', card: { kind: 'refuse', billId: target.id } },
-            ];
-        }
-        return [
-            {
-                from: 'agent',
-                text: `${target.name} is due in ${relativeDays(target.nextDue)} days. Paying now stays inside your agent limits:`,
-            },
-            { from: 'agent', card: { kind: 'approval', billId: target.id, checks: approvalChecks(target, data) } },
-        ];
-    }
-
-    const flagged = findBillFor(active, value);
-
-    if (/subscri|spend|spent|list/.test(value)) {
-        const rows = active
-            .map((bill) => {
-                const charges = chargesFor(bill, data.activity);
-                return { name: bill.name, who: bill.autopay ? 'agent' : 'you', amount: charges[0]?.amount ?? bill.amount };
-            })
-            .filter((row) => row.amount > 0);
-        const count = data.activity.filter((item) => item.kind === 'out' && item.status === 'verified').length;
-        const out = data.statement?.out ?? 0;
-        const biggest = rows.slice().sort((left, right) => right.amount - left.amount)[0];
-        return [
-            { from: 'agent', text: `You paid ${three(out)} out this month, across ${count} signed receipts.` },
-            { from: 'agent', card: { kind: 'list' } },
-            ...(biggest
-                ? [{ from: 'agent' as const, text: `${biggest.name} is the biggest at ${three(biggest.amount)}. ${data.bills.find((bill) => bill.name === biggest.name)?.autopay ? 'Autopay is on, so I pay it without asking.' : 'Autopay is off, so I ask you first.'}` }]
-                : []),
-        ];
-    }
-
-    if (/why|flag|stop|evidence/.test(value)) {
-        const target = flagged ?? active.filter((bill) => bill.lastUsedAt).sort((left, right) => unusedDays(right) - unusedDays(left))[0] ?? active[0] ?? null;
-        if (!target) {
-            return [{ from: 'agent', text: 'Nothing in your bills needs a decision right now.' }];
-        }
-        const charges = chargesFor(target, data.activity);
-        const opened = target.lastUsedAt ? `Your last sign-in was ${shortDate(target.lastUsedAt)}.` : 'There is no usage record for it.';
-        return [
-            {
-                from: 'agent',
-                text: `${target.name} ${charges[0] ? 'has a signed receipt on file' : 'has no receipt on file'}: ${opened} It renews in ${relativeDays(target.nextDue)} days.`,
-            },
-            { from: 'agent', card: { kind: 'evidence', billId: target.id } },
-        ];
-    }
-
-    return [
-        {
-            from: 'agent',
-            text: 'I read your receipts and bills, answer questions about your money, pay bills inside your limits after you approve, and set reminders. I never stop or pay anything without asking you first.',
-        },
-    ];
+    return (
+        <div className="msg" style={{ alignSelf: 'flex-start', display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div className="typing" style={{ background: '#303030', borderRadius: 8, padding: '12px 14px', display: 'flex', gap: 4 }}>
+                <span />
+                <span />
+                <span />
+            </div>
+            <span style={{ fontSize: 12, color: '#666' }}>
+                {label || 'Thinking'} · {seconds}s
+            </span>
+        </div>
+    );
 };
 
 export default function AgentChat() {
@@ -427,40 +305,75 @@ export default function AgentChat() {
     const router = useRouter();
     const session = useSession();
     const bills = useBills();
+    const activity = useActivity(100);
     const statement = useStatement(MONTH);
     const findings = useFindings(MONTH);
-    const activity = useActivity(100);
     const payees = usePayees();
+    const [busy, setBusy] = useState(false);
+    const [progress, setProgress] = useState('');
+    const pay = usePayBill();
+    const detect = useDetectSubscriptions();
+    const accept = useAcceptSubscription();
     const decision = useCreateDecision();
-    const analyze = useRunAnalyzer();
+
+    const account = useMemo(() => {
+        if (typeof window === 'undefined') {
+            return '';
+        }
+        return getVaultMeta()?.address ?? '';
+    }, []);
+    const [threadId, setThreadId] = useState<string | null>(null);
+    const [seeded, setSeeded] = useState(false);
     const [messages, setMessages] = useState<Message[]>([]);
-    const [typing, setTyping] = useState(false);
+    const [questions, setQuestions] = useState<string[]>([]);
     const [draft, setDraft] = useState('');
+    const [turnError, setTurnError] = useState('');
     const [decisionState, setDecisionState] = useState<Record<string, 'stopped' | 'kept'>>({});
     const [urgentError, setUrgentError] = useState('');
-    const [instructions, setInstructions] = useState<Record<number, 'saved' | 'cancelled'>>({});
-    const [approvals, setApprovals] = useState<Record<number, ApprovalState>>({});
+    const [payStates, setPayStates] = useState<Record<number, PayState>>({});
+    const [tracked, setTracked] = useState<Record<number, Bill>>({});
+    const [trackError, setTrackError] = useState('');
     const [toast, setToast] = useState('');
     const sequence = useRef(0);
-    const timers = useRef<number[]>([]);
     const scroller = useRef<HTMLDivElement>(null);
+    const detected = useRef(false);
 
     const billList = useMemo(() => bills.data?.bills ?? [], [bills.data]);
+    const activityItems = useMemo(() => activity.data ?? [], [activity.data]);
     const payeeList = useMemo(() => (payees.data ?? []).map(toPayeeTarget), [payees.data]);
     const activeBills = useMemo(() => billList.filter((bill) => bill.status !== 'stopped'), [billList]);
-    const flaggedFinding = findings.data?.find((item) => item.kind === 'unused_subscription');
-    const flaggedBill = useMemo(() => {
-        const fromFinding = flaggedFinding
-            ? activeBills.find((bill) => flaggedFinding.question.toLowerCase().includes(bill.name.toLowerCase()))
-            : undefined;
-        return fromFinding
-            ?? activeBills.filter((bill) => bill.lastUsedAt && unusedDays(bill) >= 14).sort((left, right) => unusedDays(right) - unusedDays(left))[0]
-            ?? null;
-    }, [activeBills, flaggedFinding]);
+    const candidates = useMemo(
+        () => (detect.data ?? []).filter((candidate) => !candidate.existing || tracked[candidate.merchantId]),
+        [detect.data, tracked],
+    );
+    const flaggedFinding = useMemo(
+        () => (findings.data ?? []).find((item) => item.kind === 'unused_subscription') ?? null,
+        [findings.data],
+    );
+    const flaggedBill = useMemo(
+        () => (flaggedFinding ? activeBills.find((bill) => bill.merchantId === flaggedFinding.merchantId) ?? null : null),
+        [activeBills, flaggedFinding],
+    );
     const dueBill = useMemo(
-        () => activeBills.slice().sort((left, right) => relativeDays(left.nextDue) - relativeDays(right.nextDue))[0] ?? null,
+        () => activeBills.slice().sort((left, right) => new Date(left.nextDue).getTime() - new Date(right.nextDue).getTime())[0] ?? null,
         [activeBills],
     );
+
+    const loading = session.isPending || bills.isPending || statement.isPending || findings.isPending || activity.isPending;
+    const loadError = session.error ?? bills.error ?? statement.error ?? findings.error ?? activity.error;
+    const net = statement.data?.net ?? null;
+    const empty = messages.length === 0 && candidates.length === 0 && !flaggedFinding && billList.length === 0;
+    const hour = new Date().getHours();
+    const hello = hour < 5 ? 'Still up' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+
+    // A month with no movement is not news, so `net === 0` produces no sentence.
+    const greeting = empty
+        ? `${hello}. I am your payment agent. I read your receipts, bills and session — nothing has moved on this account yet, so there is nothing to flag. Ask me anything, or say "pay <bill>" once a bill exists.`
+        : net === null || net === 0
+          ? null
+          : net < 0
+            ? `This month you spent ${formatAmount(Math.abs(net))} more than you earned.${flaggedBill ? ' One thing needs you now:' : ''}`
+            : `This month you earned ${formatAmount(net)} more than you spent.${flaggedBill ? ' One thing needs you now:' : ''}`;
 
     useEffect(() => {
         if (!toast) {
@@ -475,17 +388,60 @@ export default function AgentChat() {
         if (node) {
             node.scrollTop = node.scrollHeight;
         }
-    }, [messages, typing, approvals, instructions, decisionState]);
+    }, [messages, questions, payStates, decisionState]);
 
+    // Detection is a read over verified receipts; it writes nothing. One run per
+    // visit is enough to know which merchants have no bill yet.
     useEffect(() => {
-        const list = timers.current;
-        return () => list.forEach((timer) => window.clearTimeout(timer));
-    }, []);
+        if (!ready || detected.current) {
+            return;
+        }
+        detected.current = true;
+        detect.mutate(undefined, {
+            onError: (reason) => setTurnError(reason instanceof Error ? reason.message : 'Could not read your receipts.'),
+        });
+    }, [detect, ready]);
+
+    // PulsarFi's rule, followed here: a brand-new chat is only a client id. No
+    // row exists until the first send, so opening the page repeatedly cannot
+    // create empty conversations or inflate the history.
+    useEffect(() => {
+        if (!ready || !account || threadId) {
+            return;
+        }
+        const params = new URLSearchParams(window.location.search);
+        const wanted = params.get('t');
+        const existing = wanted ? loadThread(account, wanted) : null;
+
+        if (existing) {
+            setThreadId(existing.id);
+            setMessages(existing.messages);
+            setSeeded(true);
+            return;
+        }
+
+        setThreadId(newThreadId());
+        setSeeded(true);
+    }, [account, ready, threadId]);
+
+    // Persist only once the owner has actually sent something.
+    useEffect(() => {
+        if (!account || !threadId || !seeded || !messages.some((message) => message.from === 'me')) {
+            return;
+        }
+        saveThread(account, { id: threadId, title: 'New chat', createdAt: Date.now(), updatedAt: Date.now(), messages });
+    }, [account, messages, seeded, threadId]);
 
     if (!ready) {
         return null;
     }
 
+    const nextId = () => {
+        sequence.current += 1;
+        return sequence.current;
+    };
+
+    const sessionKey = session.data?.sessionKey ?? '';
     const revoked = session.data ? !session.data.active : false;
     const total = session.data?.totalCap ?? 0;
     const spent = session.data?.spentTotal ?? 0;
@@ -494,66 +450,99 @@ export default function AgentChat() {
         ? new Date(session.data.expiresAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })
         : '—';
     const status = revoked ? 'Advise only · cannot pay' : session.data ? `Watching · can pay ${three(remaining)} more until ${expiry}` : 'Reading your session…';
-    const sessionKey = session.data?.sessionKey ?? '';
 
-    const greeting = statement.data
-        ? `This month you spent ${formatAmount(Math.abs(statement.data.net))} ${statement.data.net < 0 ? 'more' : 'less'} than you earned.${flaggedBill ? ' One thing needs you now:' : ''}`
-        : 'Reading your receipts…';
-    const script: Message[] = [
-        { id: -1, from: 'agent', text: greeting },
-        ...(flaggedBill ? [{ id: -2, from: 'agent' as const, card: { kind: 'evidence' as const, billId: flaggedBill.id } }] : []),
-    ];
+    /** A signed receipt for this merchant, from the owner's real activity rows. */
+    const evidenceFor = (bill: Bill) => {
+        const item = activityItems.find(
+            (entry) => entry.kind === 'out' && entry.merchantId === bill.merchantId && entry.status === 'verified',
+        );
+        return { present: Boolean(item), verified: item?.status === 'verified' };
+    };
 
-    const chips = [
-        CHIP_STATIC[0],
-        CHIP_STATIC[1],
-        ...(dueBill ? [`Pay ${dueBill.name} now`] : []),
-        ...(flaggedBill ? [`Why is ${flaggedBill.name} flagged?`] : []),
-    ];
+    const reasonOf = (reason: unknown) =>
+        reason instanceof ApiError || reason instanceof Error ? reason.message : 'The agent could not answer. Nothing moved.';
+
+    const historyOf = (current: Message[]) =>
+        current
+            .filter((item) => Boolean(item.text))
+            .slice(-8)
+            .map((item) => ({ from: item.from, text: item.text ?? '' }));
 
     const ask = async (raw: string) => {
         const clean = raw.trim();
-        if (!clean || typing) {
+        if (!clean || busy) {
             return;
         }
-        sequence.current += 1;
-        setMessages((current) => [...current, { id: sequence.current, from: 'me', text: clean }]);
+
+        setTurnError('');
+        const history = historyOf(messages);
+        const liveId = nextId();
+
+        setMessages((current) => {
+            const base = current.length === 0 && greeting ? [{ id: nextId(), from: 'agent' as const, text: greeting }] : current;
+            return [...base, { id: nextId(), from: 'me' as const, text: clean }, { id: liveId, from: 'agent' as const, text: '' }];
+        });
         setDraft('');
-        setTyping(true);
+        setBusy(true);
+        setProgress('');
+
         try {
-            if (/why|flag|stop|evidence/.test(clean.toLowerCase())) {
-                await analyze.mutateAsync(MONTH).catch(() => undefined);
-            }
-            const [freshBills, freshSession, freshStatement, freshActivity] = await Promise.all([
-                bills.refetch(),
-                session.refetch(),
-                statement.refetch(),
-                activity.refetch(),
-            ]);
-            const data: ChatData = {
-                bills: freshBills.data?.bills ?? billList,
-                session: freshSession.data ?? null,
-                statement: freshStatement.data ?? null,
-                activity: freshActivity.data ?? [],
+            const thinking: { role: string; text: string }[] = [];
+            let route = '';
+            const patchLive = (fields: Partial<{ thinking: { role: string; text: string }[]; route: string; text: string }>) => {
+                setMessages((current) => current.map((message) => (message.id === liveId ? { ...message, ...fields } : message)));
             };
-            const replies = answer(clean, data);
-            timers.current.push(
-                window.setTimeout(() => {
-                    setTyping(false);
-                    setMessages((current) => [
-                        ...current,
-                        ...replies.map((reply) => {
-                            sequence.current += 1;
-                            return { ...reply, id: sequence.current };
-                        }),
-                    ]);
-                }, 500),
+
+            const reply = await sendAgentMessageStream({ message: clean, history }, (event) => {
+                if (event.type === 'thinking') {
+                    const existing = thinking.find((entry) => entry.role === event.role);
+                    if (existing) {
+                        existing.text += event.text;
+                    } else {
+                        thinking.push({ role: event.role, text: event.text });
+                    }
+                    patchLive({ thinking: thinking.map((entry) => ({ ...entry })) });
+                    return;
+                }
+
+                if (event.type === 'route') {
+                    route = event.route;
+                    patchLive({ route: event.route });
+                    return;
+                }
+
+                if (event.type === 'delta') {
+                    setMessages((current) =>
+                        current.map((message) => (message.id === liveId ? { ...message, text: `${message.text ?? ''}${event.text}` } : message)),
+                    );
+                    return;
+                }
+
+                if (event.type === 'phase') {
+                    // Only the role name, which is a fact, never a sentence about it.
+                    setProgress(event.role);
+                    return;
+                }
+
+                if (event.type === 'tool') {
+                    setProgress(`${event.role} · ${event.tool}`);
+                }
+            });
+
+            setQuestions(reply.questions ?? []);
+            setMessages((current) =>
+                current.map((message) =>
+                    message.id === liveId
+                        ? { ...message, text: reply.reply, cards: reply.cards ?? [], thinking: thinking.length > 0 ? thinking : undefined, route: route || undefined }
+                        : message,
+                ),
             );
         } catch (reason) {
-            setTyping(false);
-            const message = reason instanceof Error ? reason.message : 'I could not read your account just now.';
-            sequence.current += 1;
-            setMessages((current) => [...current, { id: sequence.current, from: 'agent', text: message }]);
+            setMessages((current) => current.filter((message) => message.id !== liveId));
+            setTurnError(reasonOf(reason));
+        } finally {
+            setBusy(false);
+            setProgress('');
         }
     };
 
@@ -568,78 +557,93 @@ export default function AgentChat() {
         }
     };
 
-    const approve = async (id: number, bill: Bill) => {
-        // The agent must sign with its own ML-DSA-65 key. That path is not wired
-        // yet, and the backend no longer signs on the user's behalf.
-        setApprovals((current) => ({
-            ...current,
-            [id]: { ap: 'ask', step: 0, error: `${bill.name}: the agent key is not provisioned yet, so nothing was signed.` },
-        }));
-        setToast(`${bill.name} was not paid`);
+    const track = async (candidate: SubscriptionCandidate) => {
+        setTrackError('');
+        try {
+            const bill = await accept.mutateAsync({
+                merchantId: candidate.merchantId,
+                amount: candidate.amount,
+                intervalDays: candidate.intervalDays,
+                nextDue: candidate.nextDue,
+                name: candidate.name,
+            });
+            setTracked((current) => ({ ...current, [candidate.merchantId]: bill }));
+            setToast(`${bill.name} is tracked now`);
+        } catch (reason) {
+            setTrackError(reasonOf(reason));
+        }
     };
 
-    const renderCard = (message: Message) => {
-        const card = message.card;
-        if (!card) {
-            return null;
+    const approveAndPay = async (messageId: number, bill: Bill) => {
+        setPayStates((current) => ({ ...current, [messageId]: { ap: 'run' } }));
+        try {
+            const result = await pay.mutateAsync({ billId: bill.id, amount: bill.amount });
+            setPayStates((current) => ({ ...current, [messageId]: { ap: 'done', receipt: result.receipt } }));
+            setToast(`Paid ${bill.name}`);
+        } catch (reason) {
+            const missing = reason instanceof ApiError && reason.code === 'agent_key_missing';
+            setPayStates((current) => ({
+                ...current,
+                [messageId]: { ap: 'ask', error: missing ? KEY_MISSING : reasonOf(reason), keyMissing: missing },
+            }));
         }
-        if (card.kind === 'instruction') {
-            return (
-                <InstructionCard
-                    onCancel={() => setInstructions((current) => ({ ...current, [message.id]: 'cancelled' }))}
-                    onSave={() => {
-                        setInstructions((current) => ({ ...current, [message.id]: 'saved' }));
-                        setToast('Instruction saved for this chat');
-                    }}
-                    result={instructions[message.id]}
-                />
-            );
-        }
+    };
+
+    const renderCard = (messageId: number, card: AgentCard) => {
         if (card.kind === 'list') {
-            const rows = activeBills
-                .map((bill) => {
-                    const charges = chargesFor(bill, activity.data ?? []);
-                    return { name: bill.name, who: bill.autopay ? 'agent' : 'you', amount: charges[0]?.amount ?? bill.amount };
-                })
-                .filter((row) => row.amount > 0);
-            const count = (activity.data ?? []).filter((item) => item.kind === 'out' && item.status === 'verified').length;
-            return <ListCard count={count} rows={rows} />;
+            return <ListCard card={card} />;
         }
-        const bill = activeBills.find((item) => item.id === card.billId) ?? billList.find((item) => item.id === card.billId) ?? null;
+
+        const bill = billList.find((item) => item.id === card.billId) ?? null;
         if (!bill) {
             return null;
         }
+
         if (card.kind === 'evidence') {
             return (
                 <EvidenceCard
                     bill={bill}
                     busy={decision.isPending}
-                    charge={chargesFor(bill, activity.data ?? [])[0] ?? null}
                     error={urgentError}
                     kept={decisionState[bill.id] === 'kept'}
                     onKeep={() => record(bill.id, 'keep', bill.name)}
                     onStop={() => record(bill.id, 'stop', bill.name)}
+                    evidence={card.receipt ? { present: true, verified: card.receipt.status === 'verified' } : { present: false, verified: false }}
                     stopped={decisionState[bill.id] === 'stopped'}
                 />
             );
         }
+
         if (card.kind === 'approval') {
             return (
                 <ApprovalCard
                     bill={bill}
-                    checks={card.checks}
-                    onApprove={() => approve(message.id, bill)}
-                    onDecline={() => setApprovals((current) => ({ ...current, [message.id]: { ap: 'no', step: 0 } }))}
+                    card={card}
+                    onApprove={() => approveAndPay(messageId, bill)}
+                    onDecline={() => setPayStates((current) => ({ ...current, [messageId]: { ap: 'no' } }))}
                     sessionKey={sessionKey}
-                    state={approvals[message.id] ?? { ap: 'ask', step: 0 }}
-                    steps={['Your decision recorded', 'Session key signs the payment', 'Router checks your limits', `${bill.name} signs the receipt`]}
+                    state={payStates[messageId] ?? { ap: 'ask' }}
                 />
             );
         }
+
+        if (card.kind === 'payment' && card.receipt) {
+            return (
+                <ApprovalCard
+                    bill={bill}
+                    card={card}
+                    onApprove={() => approveAndPay(messageId, bill)}
+                    onDecline={() => setPayStates((current) => ({ ...current, [messageId]: { ap: 'no' } }))}
+                    sessionKey={sessionKey}
+                    state={{ ap: 'done', receipt: card.receipt }}
+                />
+            );
+        }
+
         return (
             <RefuseCard
                 bill={bill}
-                cap={session.data?.perPaymentCap ?? 0}
+                card={card}
                 onChangeLimits={() => setToast('New limits need your signature on a new grant')}
                 onPayMyself={() => {
                     const payee = payeeList.find((item) => item.name.toLowerCase() === bill.name.toLowerCase());
@@ -653,22 +657,79 @@ export default function AgentChat() {
         );
     };
 
+    const chips = [
+        ...questions,
+        ...(dueBill ? [`Pay ${dueBill.name} now`] : []),
+        ...(flaggedBill ? [`Why is ${flaggedBill.name} flagged?`] : []),
+    ];
+
+    const header = (
+        <header
+            className="flex shrink-0 items-center gap-12 border-b border-hairline"
+            style={{ height: 64, padding: '12px 22px 0', boxSizing: 'content-box' }}
+        >
+            <Link aria-label="Back" className="b bg" href="/app/agent" style={{ minHeight: 36, width: 36, padding: 0 }}>
+                ←
+            </Link>
+            <div className="min-w-0 flex-1">
+                <div style={{ fontWeight: 600, fontSize: 16 }}>Philae agent</div>
+                <div style={{ fontSize: 12, color: revoked ? '#969696' : '#ff6b5e' }}>● {status}</div>
+            </div>
+        </header>
+    );
+
+    if (loadError || turnError) {
+        const reason = loadError instanceof Error ? loadError.message : turnError;
+        return (
+            <Screen nav={false}>
+                <div className="flex h-full flex-col" style={{ background: '#181818' }}>
+                    {header}
+                    <div className="flex flex-col" style={{ padding: '24px 22px', gap: 12 }}>
+                    <div className="ey" style={{ color: '#ff6b5e' }}>Could not reach the agent</div>
+                    <div style={{ fontSize: 15, lineHeight: 1.45 }}>{reason}</div>
+                    <div style={{ fontSize: 13, lineHeight: 1.45, color: '#969696' }}>Nothing was paid and nothing was changed.</div>
+                    <button
+                        className="b bp"
+                        onClick={() => {
+                            setTurnError('');
+                            void session.refetch();
+                            void bills.refetch();
+                            void statement.refetch();
+                            void findings.refetch();
+                            void activity.refetch();
+                        }}
+                        style={{ marginTop: 8 }}
+                        type="button"
+                    >
+                        Try again
+                    </button>
+                    </div>
+                </div>
+            </Screen>
+        );
+    }
+
+    if (loading) {
+        return (
+            <Screen nav={false}>
+                <div className="flex h-full flex-col" style={{ background: '#181818' }}>
+                    {header}
+                    <div className="flex flex-col" style={{ padding: '16px 22px', gap: 10 }}>
+                        <div className="small" style={{ alignSelf: 'center', fontSize: 12, color: '#666', padding: '4px 0 6px' }}>
+                            Reading your receipts, bills and session
+                        </div>
+                        <Thinking />
+                    </div>
+                </div>
+            </Screen>
+        );
+    }
+
     return (
         <Screen nav={false}>
             <Toast message={toast} />
             <div className="flex h-full flex-col" style={{ background: '#181818' }}>
-                <header
-                    className="flex shrink-0 items-center gap-12 border-b border-hairline"
-                    style={{ height: 64, padding: '12px 22px 0', boxSizing: 'content-box' }}
-                >
-                    <Link aria-label="Back" className="b bg" href="/app/agent" style={{ minHeight: 36, width: 36, padding: 0 }}>
-                        ←
-                    </Link>
-                    <div className="min-w-0 flex-1">
-                        <div style={{ fontWeight: 600, fontSize: 16 }}>Philae agent</div>
-                        <div style={{ fontSize: 12, color: revoked ? '#969696' : '#ff6b5e' }}>● {status}</div>
-                    </div>
-                </header>
+                {header}
 
                 <div
                     ref={scroller}
@@ -678,7 +739,40 @@ export default function AgentChat() {
                         Reads your receipts · pays only inside your limits · asks before acting
                     </div>
 
-                    {[...script, ...messages].map((message) => {
+                    {messages.length === 0 && greeting ? (
+                        <div className="msg" style={{ alignSelf: 'flex-start', maxWidth: '84%', padding: '10px 14px', borderRadius: 8, fontSize: 15, lineHeight: 1.45, background: '#303030' }}>
+                            {greeting}
+                        </div>
+                    ) : null}
+
+                    {flaggedBill ? (
+                        <div className="msg" style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start' }}>
+                            <EvidenceCard
+                                bill={flaggedBill}
+                                busy={decision.isPending}
+                                error={urgentError}
+                                evidence={evidenceFor(flaggedBill)}
+                                kept={decisionState[flaggedBill.id] === 'kept'}
+                                onKeep={() => record(flaggedBill.id, 'keep', flaggedBill.name)}
+                                onStop={() => record(flaggedBill.id, 'stop', flaggedBill.name)}
+                                stopped={decisionState[flaggedBill.id] === 'stopped'}
+                            />
+                        </div>
+                    ) : null}
+
+                    {candidates.map((candidate) => (
+                        <div key={`candidate-${candidate.merchantId}`} className="msg" style={{ display: 'flex', flexDirection: 'column' }}>
+                            <TrackCard
+                                busy={accept.isPending}
+                                candidate={candidate}
+                                error={trackError}
+                                onTrack={() => void track(candidate)}
+                                tracked={tracked[candidate.merchantId] ?? null}
+                            />
+                        </div>
+                    ))}
+
+                    {messages.map((message) => {
                         const me = message.from === 'me';
                         return (
                             <div
@@ -686,6 +780,25 @@ export default function AgentChat() {
                                 className="msg"
                                 style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: me ? 'flex-end' : 'flex-start' }}
                             >
+                                {!me && (message.thinking || message.route) ? (
+                                    <details
+                                        open={busy && message.id === messages[messages.length - 1]?.id}
+                                        style={{ maxWidth: '84%', width: '100%', borderLeft: '2px solid #303030', paddingLeft: 10 }}
+                                    >
+                                        <summary style={{ cursor: 'pointer', fontSize: 12, color: '#969696', listStyle: 'none' }}>
+                                            Thinking{message.route ? ` · routed to ${message.route.replace(/_/g, ' ')}` : ''}
+                                        </summary>
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 6 }}>
+                                            {(Array.isArray(message.thinking) ? message.thinking : []).map((entry) => (
+                                                <div key={entry.role}>
+                                                    <div style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: '.6px', color: '#666' }}>{entry.role}</div>
+                                                    <div style={{ fontSize: 13, lineHeight: 1.5, color: '#969696', whiteSpace: 'pre-wrap' }}>{entry.text}</div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </details>
+                                ) : null}
+
                                 {message.text ? (
                                     <div
                                         style={{
@@ -696,17 +809,22 @@ export default function AgentChat() {
                                             lineHeight: 1.45,
                                             background: me ? '#fff' : '#303030',
                                             color: me ? '#181818' : '#fff',
+                                            whiteSpace: 'pre-wrap',
                                         }}
                                     >
                                         {message.text}
                                     </div>
                                 ) : null}
-                                {renderCard(message)}
+                                {(message.cards ?? []).map((card, index) => (
+                                    <div key={`${message.id}-${card.kind}-${index}`} style={{ width: '100%' }}>
+                                        {renderCard(message.id, card)}
+                                    </div>
+                                ))}
                             </div>
                         );
                     })}
 
-                    {typing ? <Typing /> : null}
+                    {busy ? <Thinking label={progress} /> : null}
                 </div>
 
                 <div
@@ -720,13 +838,15 @@ export default function AgentChat() {
                         background: '#181818',
                     }}
                 >
-                    <div className="chips">
-                        {chips.map((chip) => (
-                            <button className="chipq" key={chip} onClick={() => ask(chip)} type="button">
-                                {chip}
-                            </button>
-                        ))}
-                    </div>
+                    {chips.length > 0 ? (
+                        <div className="chips">
+                            {chips.map((chip) => (
+                                <button className="chipq" key={chip} onClick={() => void ask(chip)} type="button">
+                                    {chip}
+                                </button>
+                            ))}
+                        </div>
+                    ) : null}
                     <div style={{ display: 'flex', gap: 8, padding: '0 22px' }}>
                         <input
                             aria-label="Message"
@@ -744,6 +864,7 @@ export default function AgentChat() {
                         <button
                             aria-label="Send"
                             className="b bp"
+                            disabled={busy}
                             onClick={() => void ask(draft)}
                             style={{ width: 48, padding: 0, opacity: draft.trim() ? 1 : 0.4 }}
                             type="button"

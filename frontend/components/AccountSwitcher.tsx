@@ -10,6 +10,7 @@ import { openVault, saveVault } from '@/lib/vault';
 import { getWalletSession } from '@/lib/wallet';
 import { bytesToHex, signMessage, deployMessage } from '@/lib/mldsa';
 import { walletFromWords, isDeployed } from '@/lib/account';
+import type { DerivationId } from '@/lib/derivation';
 import { deployAccount } from '@/lib/api';
 
 type Account = {
@@ -38,6 +39,8 @@ export function AccountSwitcher({
     const [busy, setBusy] = useState(false);
     const [accounts, setAccounts] = useState<Account[]>([]);
     const [nextIndex, setNextIndex] = useState<number | null>(null);
+    const [mode, setMode] = useState<DerivationId>('legacy');
+    const [passphrase, setPassphrase] = useState<string | undefined>(undefined);
 
     const loadAccounts = async (secret: string) => {
         const vault = await openVault(secret);
@@ -48,13 +51,22 @@ export function AccountSwitcher({
 
         setWords(vault.words);
         setVaultPassword(secret);
+        setMode(vault.derivation);
+        setPassphrase(vault.passphrase);
 
         // Only accounts that actually exist on chain are listed. The rest are
         // just derivable addresses, and showing them as if they were accounts was
         // confusing: five rows appeared for a wallet that had one.
+        //
+        // Indices 0-4 are re-derived with the mode and passphrase the vault
+        // recorded, so an account never changes scheme under the user.
         const candidates = await Promise.all(
             Array.from({ length: 5 }, async (_, index) => {
-                const wallet = await walletFromWords(vault.words, index);
+                const wallet = await walletFromWords(vault.words, {
+                    mode: vault.derivation,
+                    passphrase: vault.passphrase,
+                    index,
+                });
                 const created = await isDeployed(wallet.address);
                 return { label: `Account ${index + 1}`, address: wallet.address, index, created };
             }),
@@ -95,7 +107,7 @@ export function AccountSwitcher({
         setError('');
         try {
             const index = nextIndex;
-            const wallet = await walletFromWords(words, index);
+            const wallet = await walletFromWords(words, { mode, passphrase, index });
             const timestamp = Math.floor(Date.now() / 1000);
             await deployAccount({
                 account: wallet.address,
@@ -128,7 +140,7 @@ export function AccountSwitcher({
         setBusy(true);
         setError('');
         try {
-            const wallet = await walletFromWords(words, account.index);
+            const wallet = await walletFromWords(words, { mode, passphrase, index: account.index });
             if (!(await isDeployed(wallet.address))) {
                 const timestamp = Math.floor(Date.now() / 1000);
                 const signature = signMessage(
@@ -155,6 +167,8 @@ export function AccountSwitcher({
                 pkHash: wallet.pkHash,
                 salt: wallet.salt,
                 address: wallet.address,
+                derivation: wallet.mode,
+                passphrase,
             });
             await loginWallet({
                 secretKey,

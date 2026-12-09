@@ -54,3 +54,14 @@ func (repository *DecisionRepository) ListPending(ctx context.Context, account s
 		Find(&decisions).Error
 	return decisions, err
 }
+
+// ListByBill returns every decision recorded for one bill of one account, newest
+// first. The executor reads it to find a decision it may bind into a payment.
+func (repository *DecisionRepository) ListByBill(ctx context.Context, account string, billID string) ([]model.Decision, error) {
+	var decisions []model.Decision
+	err := repository.DB.WithContext(ctx).
+		Where("account = ? AND bill_id = ?", account, billID).
+		Order("created_at desc").
+		Find(&decisions).Error
+	return decisions, err
+}

@@ -1,14 +1,16 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { sendTransfer, signMerchantPayment } from '@/lib/chain';
-import { signMessage } from '@/lib/mldsa';
-import { hexToBytes } from '@/lib/mldsa';
-import { deployAccount as deployAccountApi } from '@/lib/api';
+import { sendTransfer, signMerchantPayment, signSessionRevoke } from '@/lib/chain';
+import { approvalMessage, hexToBytes, signApprovalPayload, signMessage } from '@/lib/mldsa';
+import { deployAccount as deployAccountApi, revokeAgentSession } from '@/lib/api';
 import type { QueryClient } from '@tanstack/react-query';
 import {
+    acceptSubscription,
     createDecision,
+    createGrant,
     decide,
+    detectSubscriptions,
     getAccount,
     getAccountStatus,
     getActivity,
@@ -18,13 +20,25 @@ import {
     getReceipt,
     getSession,
     getStatement,
+    listGrants,
+    payBill,
     relayPayment,
     requestNonce,
-    walletLogin,
+    revokeGrant,
     runAnalyzer,
+    sendAgentMessage,
     setAutopay,
+    walletLogin,
 } from '@/lib/api';
-import type { Account, Receipt } from '@/lib/types';
+import type {
+    AcceptSubscriptionInput,
+    Account,
+    AgentChatInput,
+    CreateGrantInput,
+    OwnerApproval,
+    Receipt,
+} from '@/lib/types';
+import { getWalletSession } from '@/lib/wallet';
 
 export const queryKeys = {
     account: ['account'] as const,
@@ -35,6 +49,7 @@ export const queryKeys = {
     findings: (month: string) => ['findings', month] as const,
     payees: ['payees'] as const,
     receipt: (digest: string) => ['receipt', digest] as const,
+    grants: ['grants'] as const,
 };
 
 function refreshMoney(queryClient: QueryClient) {
@@ -44,6 +59,7 @@ function refreshMoney(queryClient: QueryClient) {
     void queryClient.invalidateQueries({ queryKey: ['statement'] });
     void queryClient.invalidateQueries({ queryKey: ['session'] });
     void queryClient.invalidateQueries({ queryKey: ['findings'] });
+    void queryClient.invalidateQueries({ queryKey: ['grants'] });
 }
 
 function refreshBills(queryClient: QueryClient) {
@@ -51,6 +67,38 @@ function refreshBills(queryClient: QueryClient) {
     void queryClient.invalidateQueries({ queryKey: ['findings'] });
     void queryClient.invalidateQueries({ queryKey: ['session'] });
     void queryClient.invalidateQueries({ queryKey: ['statement'] });
+    void queryClient.invalidateQueries({ queryKey: ['grants'] });
+}
+
+/**
+ * The owner signs an approval on this device with the key that owns the account.
+ * The server verifies it against the on-chain PK_HASH and consumes the nonce, so
+ * a replay refuses. Nothing here decides consent: it only produces the object
+ * ExecutorService.Authorize checks (0007 §5.10).
+ */
+async function signOwnerApproval(input: { billId: string; amount: number; expiresAt?: Date }): Promise<OwnerApproval> {
+    const session = getWalletSession();
+    if (!session) {
+        throw new Error('Unlock the wallet first.');
+    }
+
+    const expiresAt = input.expiresAt ?? new Date(Date.now() + 10 * 60 * 1000);
+    const expiresAtUnix = Math.floor(expiresAt.getTime() / 1000);
+    const { nonce } = await requestNonce(session.address);
+    const message = approvalMessage(session.address, input.billId, input.amount, expiresAtUnix, nonce);
+    const signature = signApprovalPayload(
+        { publicKey: hexToBytes(session.publicKey), secretKey: hexToBytes(session.secretKey) },
+        message,
+    );
+
+    return {
+        account: session.address,
+        billId: input.billId,
+        amount: input.amount,
+        nonce,
+        expiresAt: expiresAt.toISOString(),
+        signature,
+    };
 }
 
 export function useAccount() {
@@ -124,10 +172,87 @@ export function useRunAnalyzer() {
     const queryClient = useQueryClient();
     return useMutation({
         mutationFn: (month: string) => runAnalyzer(month),
-        onSuccess: (findings, month) => {
-            queryClient.setQueryData(queryKeys.findings(month), findings);
-            void queryClient.invalidateQueries({ queryKey: ['bills'] });
+        // Findings come from the same endpoint that writes them, so the cache is
+        // invalidated rather than patched with a client-side answer (0007 §5.15).
+        onSuccess: () => refreshBills(queryClient),
+    });
+}
+
+/** One agent turn. Everything the reply shows came from POST /agent/chat. */
+export function useAgentChat() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: (input: AgentChatInput) => sendAgentMessage(input),
+        onSuccess: () => refreshMoney(queryClient),
+    });
+}
+
+/** The deterministic payment path: the owner signs, the executor pays. */
+export function usePayBill() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: async (input: { billId: string; amount: number; decisionId?: number }) => {
+            const approval = await signOwnerApproval({ billId: input.billId, amount: input.amount });
+            return payBill({ billId: input.billId, amount: input.amount, decisionId: input.decisionId, approval });
         },
+        onSuccess: () => refreshMoney(queryClient),
+    });
+}
+
+export function useDetectSubscriptions() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: (windowDays?: number) => detectSubscriptions(windowDays),
+        onSuccess: () => refreshMoney(queryClient),
+    });
+}
+
+/**
+ * Track a detected subscription. Invalidating both bills and findings is what
+ * makes the new row appear without a reload (0007 §3.7).
+ */
+export function useAcceptSubscription() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: (input: AcceptSubscriptionInput) => acceptSubscription(input),
+        onSuccess: () => {
+            void queryClient.invalidateQueries({ queryKey: ['bills'] });
+            void queryClient.invalidateQueries({ queryKey: ['findings'] });
+        },
+    });
+}
+
+export function useGrants() {
+    return useQuery({ queryKey: queryKeys.grants, queryFn: listGrants });
+}
+
+/** A standing authorization, created only with an owner-signed approval. */
+export function useCreateGrant() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: async (input: { billId: string; cap: number; expiresAt: Date }) => {
+            const approval = await signOwnerApproval({
+                billId: input.billId,
+                amount: input.cap,
+                expiresAt: input.expiresAt,
+            });
+            const body: CreateGrantInput = {
+                billId: input.billId,
+                cap: input.cap,
+                expiresAt: input.expiresAt.toISOString(),
+                approval,
+            };
+            return createGrant(body);
+        },
+        onSuccess: () => refreshBills(queryClient),
+    });
+}
+
+export function useRevokeGrant() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: (id: number) => revokeGrant(id),
+        onSuccess: () => refreshBills(queryClient),
     });
 }
 
@@ -156,6 +281,16 @@ export function useDeployAccount() {
 export function useSendTransfer() {
     return useMutation({
         mutationFn: ({ to, amount }: { to: string; amount: number }) => sendTransfer(to, amount),
+    });
+}
+
+export function useRevokeAgentSession() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: (key: string) => signSessionRevoke(key).then((signed) => revokeAgentSession(signed)),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: queryKeys.session });
+        },
     });
 }
 

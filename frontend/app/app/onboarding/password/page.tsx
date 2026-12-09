@@ -5,9 +5,18 @@ import { useEffect, useState } from 'react';
 import { Button } from '@/components/Button';
 import { PasswordRules } from '@/components/PasswordRules';
 import { Screen } from '@/components/Screen';
-import { createWallet } from '@/lib/onboard';
+import { createWallet, type CreatePhase } from '@/lib/onboard';
+import { SubmitError, SubmitState } from '@/components/state/SubmitState';
+import { DEFAULT_ID } from '@/lib/derivation';
 import { passwordResult } from '@/lib/password';
 import { CREATE_WORDS_KEY } from '@/lib/recovery';
+
+const PHASES = [
+    { key: 'deriving', label: 'Deriving your key from the phrase…' },
+    { key: 'deploying', label: 'Creating your account on Aevum…' },
+    { key: 'saving', label: 'Locking this device…' },
+    { key: 'signing-in', label: 'Signing you in…' },
+];
 
 export default function PasswordStep() {
     const router = useRouter();
@@ -19,7 +28,8 @@ export default function PasswordStep() {
     const result = passwordResult(password);
     const matching = password.length > 0 && password === confirm;
     const ready = result.ok && matching && accepted && Boolean(words);
-    const [busy, setBusy] = useState(false);
+    const [phase, setPhase] = useState<CreatePhase | null>(null);
+    const [startedAt, setStartedAt] = useState<number | null>(null);
 
     useEffect(() => {
         const raw = window.sessionStorage.getItem(CREATE_WORDS_KEY);
@@ -40,21 +50,26 @@ export default function PasswordStep() {
     }, [router]);
 
     const create = async () => {
-        if (!ready || !words || busy) {
+        if (!ready || !words || phase !== null) {
             return;
         }
         setError('');
-        setBusy(true);
+        setStartedAt(Date.now());
         try {
-            await createWallet(words, password);
+            await createWallet(words, password, { mode: DEFAULT_ID }, (next) => setPhase(next));
             window.sessionStorage.removeItem(CREATE_WORDS_KEY);
             router.push('/app/onboarding/ready');
         } catch (reason) {
-            setError(reason instanceof Error ? reason.message : 'Could not create the account');
-        } finally {
-            setBusy(false);
+            setPhase(null);
+            setError(reason instanceof Error ? reason.message : 'Could not create the account. Nothing was saved.');
         }
     };
+
+    const buttonLabel = !ready
+        ? 'Create account'
+        : phase === null
+          ? 'Create account'
+          : PHASES.find((item) => item.key === phase)?.label ?? 'Creating your account…';
 
     if (!words) {
         return null;
@@ -110,10 +125,17 @@ export default function PasswordStep() {
                     <span>If I lose this phone and my recovery phrase, my funds are gone. PhilaePay cannot recover them.</span>
                 </label>
 
-                {error ? <div className="text-[13px] leading-[normal] text-red-text">{error}</div> : null}
+                {phase !== null ? <SubmitState active={phase} phases={PHASES} startedAt={startedAt} /> : null}
+                {error ? <SubmitError message={error} onRetry={create} /> : null}
                 <div className="flex-1" />
-                <Button className={`font-[600]! text-[14px]! ${ready ? '' : 'opacity-[.4]!'}`} onClick={create} type="button">
-                    Create account
+                <Button
+                    className="font-[600]! text-[14px]!"
+                    disabled={!ready || phase !== null}
+                    loading={phase !== null}
+                    onClick={create}
+                    type="button"
+                >
+                    {buttonLabel}
                 </Button>
             </div>
         </Screen>

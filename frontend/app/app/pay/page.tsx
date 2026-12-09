@@ -2,13 +2,18 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ADDRESS_PATTERN, addressHref, filterPayees, payeeHref, toPayeeTarget } from '@/components/pay/payees';
 import { Screen } from '@/components/Screen';
+import { EmptyState } from '@/components/state/EmptyState';
+import { ErrorState } from '@/components/state/ErrorState';
+import { PageSkeleton } from '@/components/state/PageSkeleton';
+import { StaleBanner } from '@/components/state/StaleBanner';
 import { useAuthGuard } from '@/hooks/useAuth';
-import { useActivity } from '@/hooks/queries';
-import { usePayees } from '@/hooks/queries';
+import { useActivity, usePayees } from '@/hooks/queries';
+import { usePageState } from '@/hooks/usePageState';
 import { relativeTime, shortAddress } from '@/lib/format';
+import type { PayeeTarget } from '@/components/pay/payees';
 
 const ScanIcon = () => (
     <svg aria-hidden="true" fill="none" height="22" stroke="#fff" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24" width="22">
@@ -22,7 +27,7 @@ const Chevron = () => (
     </svg>
 );
 
-const PayeeRow = ({ payee, note }: { payee: ReturnType<typeof toPayeeTarget>; note?: string }) => (
+const PayeeRow = ({ payee, note }: { payee: PayeeTarget; note?: string }) => (
     <div className="flex items-center gap-4 border-b border-hairline">
         <Link className="flex min-w-0 flex-1 items-center justify-between gap-12 py-14 text-left" href={payeeHref(payee)}>
             <span className="flex min-w-0 items-center gap-12">
@@ -40,16 +45,20 @@ const PayeeRow = ({ payee, note }: { payee: ReturnType<typeof toPayeeTarget>; no
     </div>
 );
 
+const Head = () => (
+    <div className="row">
+        <Link className="b bg" href="/app/home" style={{ minHeight: 36, padding: '0 12px' }}>← Back</Link>
+        <span className="ey">Pay</span>
+    </div>
+);
+
 export default function PayHub() {
     const ready = useAuthGuard();
     const router = useRouter();
     const payees = usePayees();
     const activity = useActivity(50);
     const [query, setQuery] = useState('');
-
-    if (!ready) {
-        return null;
-    }
+    const search = useRef<HTMLInputElement>(null);
 
     const value = query.trim();
     const targets = (payees.data ?? []).map(toPayeeTarget);
@@ -61,7 +70,7 @@ export default function PayHub() {
         : null;
     const recent = (() => {
         const seen = new Set<string>();
-        const rows: { payee: ReturnType<typeof toPayeeTarget>; time: string }[] = [];
+        const rows: { payee: PayeeTarget; time: string }[] = [];
         for (const item of activity.data ?? []) {
             if (item.kind !== 'out') {
                 continue;
@@ -77,15 +86,36 @@ export default function PayHub() {
     })();
     const matches = addressHit ? [] : filterPayees(recent.map((row) => row.payee), query);
     const noHits = Boolean(value) && matches.length === 0 && !addressHit;
-    const error = payees.error instanceof Error ? payees.error.message : '';
+    // The hub is empty when nobody is payable yet: no shops and no past payees.
+    // A search with no match is a different fact, rendered as `filtered`.
+    const state = usePageState([payees, activity], {
+        isEmpty: () => recent.length === 0 && (payees.data ?? []).length === 0,
+    });
 
-    return (
-        <Screen nav={false}>
-            <div className="flex min-h-full flex-col gap-14 px-22 pt-24 pb-32">
-                <div className="row">
+    if (!ready || state.kind === 'loading') {
+        return <PageSkeleton variant="pay" />;
+    }
+
+    if (state.kind === 'error') {
+        return (
+            <Screen nav={false}>
+                <div className="flex items-center gap-12 px-22 pt-24">
                     <Link className="b bg" href="/app/home" style={{ minHeight: 36, padding: '0 12px' }}>← Back</Link>
                     <span className="ey">Pay</span>
                 </div>
+                <ErrorState message={state.message} onRetry={state.retry} />
+            </Screen>
+        );
+    }
+
+    // An address always escapes the empty state: a wallet can pay anyone.
+    const escaping = addressHit && Boolean(value);
+
+    return (
+        <Screen nav={false}>
+            {state.kind === 'ready' && state.stale ? <StaleBanner onRetry={state.retry} /> : null}
+            <div className="flex min-h-full flex-col gap-14 px-22 pt-24 pb-32">
+                <Head />
 
                 <div className="stg flex flex-col gap-14">
                     <h1 className="h1">Who are you paying?</h1>
@@ -96,6 +126,7 @@ export default function PayHub() {
                             className="in flex-1"
                             onChange={(event) => setQuery(event.target.value)}
                             placeholder="Name or 0x address"
+                            ref={search}
                             value={query}
                         />
                         <Link aria-label="Scan QR" className="b bp" href="/app/pay/scan" style={{ padding: 0, width: 48 }}>
@@ -118,7 +149,7 @@ export default function PayHub() {
                         </button>
                     ) : null}
 
-                    {addressHit && !addressTarget ? (
+                    {escaping && !addressTarget ? (
                         <button
                             className="li"
                             onClick={() => router.push(addressHref(value))}
@@ -133,29 +164,54 @@ export default function PayHub() {
                         </button>
                     ) : null}
 
-                    {value ? (
+                    {value && !escaping ? (
                         <>
                             <div className="ey">Matches</div>
                             <div>
                                 {matches.map((payee) => (
                                     <PayeeRow key={payee.key} payee={payee} />
                                 ))}
-                                {payees.isPending ? <div className="py-12 text-[14px] leading-[1.5] text-muted">Loading merchants…</div> : null}
-                                {error ? <div className="py-12 text-[14px] leading-[1.5] text-red-text">{error}</div> : null}
-                                {noHits ? <div className="py-12 text-[14px] leading-[1.5] text-muted">No match. Paste a full 0x address to pay anyone.</div> : null}
+                                {noHits ? (
+                                    <EmptyState
+                                        action={<button className="b bg w-full" onClick={() => setQuery('')} type="button">Clear the search</button>}
+                                        compact
+                                        hint="Names come from shops you have paid. Paste a full 0x address to pay anyone."
+                                        reason="filtered"
+                                    />
+                                ) : null}
                             </div>
                         </>
-                    ) : (
+                    ) : null}
+
+                    {!value && state.kind === 'empty' ? (
+                        <EmptyState
+                            action={<button className="b bp w-full" onClick={() => search.current?.focus()} type="button">Enter an address</button>}
+                            hint="Paste a full 0x address, or scan a merchant QR."
+                            reason={state.reason}
+                            title="No recent payees"
+                        />
+                    ) : null}
+
+                    {!value && state.kind === 'ready' ? (
                         <>
                             <div className="ey">Recent</div>
                             <div>
-                                {recent.map((row) => (
-                                    <PayeeRow key={row.payee.key} payee={row.payee} note={`Paid ${relativeTime(row.time)}`} />
-                                ))}
-                                {!recent.length ? <div className="py-8 text-[14px] leading-[1.5] text-muted">No recent payments yet. Scan a merchant QR or paste an address.</div> : null}
+                                {recent.length === 0 ? (
+                                    <EmptyState
+                                        action={<button className="b bp w-full" onClick={() => search.current?.focus()} type="button">Enter an address</button>}
+                                        compact
+                                        hint="Paste a full 0x address, or scan a merchant QR."
+                                        reason="no-rows"
+                                        title="No recent payees"
+                                    />
+                                ) : (
+                                    recent.map((row) => (
+                                        <PayeeRow key={row.payee.key} payee={row.payee} note={`Paid ${relativeTime(row.time)}`} />
+                                    ))
+                                )}
                             </div>
                         </>
-                    )}
+                    ) : null}
                 </div>
             </div>
         </Screen>

@@ -27,6 +27,13 @@ const PAY_COMPONENTS = [
 const erc20Abi = [
     {
         type: 'function',
+        name: 'balanceOf',
+        stateMutability: 'view',
+        inputs: [{ name: 'account', type: 'address' }],
+        outputs: [{ name: '', type: 'uint256' }],
+    },
+    {
+        type: 'function',
         name: 'allowance',
         stateMutability: 'view',
         inputs: [
@@ -85,6 +92,24 @@ const routerAbi = [
         name: 'payDigest',
         stateMutability: 'view',
         inputs: [{ name: 'payment', type: 'tuple', components: PAY_COMPONENTS }],
+        outputs: [{ name: '', type: 'bytes32' }],
+    },
+    {
+        type: 'function',
+        name: 'sessionRevokeDigest',
+        stateMutability: 'view',
+        inputs: [
+            {
+                name: 'revoke',
+                type: 'tuple',
+                components: [
+                    { name: 'account', type: 'address' },
+                    { name: 'key', type: 'bytes32' },
+                    { name: 'nonce', type: 'uint256' },
+                    { name: 'deadline', type: 'uint64' },
+                ],
+            },
+        ],
         outputs: [{ name: '', type: 'bytes32' }],
     },
 ] as const;
@@ -255,4 +280,34 @@ export async function sendTransfer(to: string, amount: number): Promise<{ txHash
     return { txHash };
 }
 
-export { ROUTER_ADDRESS };
+
+/**
+ * The revoke digest and its signature are produced exactly like a payment: the
+ * digest comes from the contract, and the device signs it with the owner's
+ * ML-DSA key. The server only relays.
+ */
+export async function signSessionRevoke(key: string): Promise<{ key: string; nonce: string; deadline: number; signature: string }> {
+    const session = getWalletSession();
+    if (!session) {
+        throw new Error('Unlock the wallet first: revoking needs your signature on this device.');
+    }
+
+    const nonce = BigInt(Date.now());
+    const deadline = Math.floor(Date.now() / 1000) + 600;
+
+    const digest = await client.readContract({
+        address: ROUTER_ADDRESS,
+        abi: routerAbi,
+        functionName: 'sessionRevokeDigest',
+        args: [{ account: session.address as Address, key: key as `0x${string}`, nonce, deadline: BigInt(deadline) }],
+    });
+
+    const signature = signDigest(
+        { publicKey: hexToBytes(session.publicKey), secretKey: hexToBytes(session.secretKey) },
+        digest,
+    );
+
+    return { key, nonce: nonce.toString(), deadline, signature };
+}
+
+export { ROUTER_ADDRESS, TOKEN_ADDRESS, erc20Abi };

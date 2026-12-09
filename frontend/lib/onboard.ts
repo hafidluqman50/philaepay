@@ -1,5 +1,6 @@
 import { setToken, requestNonce, walletLogin, deployAccount } from './api';
 import { isDeployed, walletFromWords, type Wallet } from './account';
+import { DEFAULT_ID, type DerivationOptions } from './derivation';
 import { signMessage, deployMessage } from './mldsa';
 import { saveVault } from './vault';
 import { setWalletSession } from './wallet';
@@ -12,12 +13,22 @@ export const ADDRESS_KEY = 'philaepay.address';
  *
  * The account is permissionless: anyone can deploy it, and it may already hold
  * tokens before it exists because the balance is a token mapping.
+ *
+ * The derivation mode is a parameter, never an implicit global: one phrase can
+ * legitimately own a legacy account and a standard account on one device.
  */
-const accountIndex = 0;
+export type CreatePhase = 'deriving' | 'deploying' | 'saving' | 'signing-in';
 
-export async function createWallet(words: string[], password: string): Promise<Wallet> {
-    const wallet = await walletFromWords(words);
+export async function createWallet(
+    words: string[],
+    password: string,
+    options: DerivationOptions = { mode: DEFAULT_ID },
+    onPhase?: (phase: CreatePhase) => void,
+): Promise<Wallet> {
+    onPhase?.('deriving');
+    const wallet = await walletFromWords(words, options);
 
+    onPhase?.('deploying');
     if (!(await isDeployed(wallet.address))) {
         const timestamp = Math.floor(Date.now() / 1000);
         const signature = signMessage(
@@ -34,17 +45,21 @@ export async function createWallet(words: string[], password: string): Promise<W
         });
     }
 
+    onPhase?.('saving');
     await saveVault({
         password,
         words,
-        accountIndex: accountIndex,
+        accountIndex: wallet.index,
         secretKey: `0x${bytesToHex(wallet.key.secretKey)}`,
         publicKey: wallet.publicKey,
         pkHash: wallet.pkHash,
         salt: wallet.salt,
         address: wallet.address,
+        derivation: wallet.mode,
+        passphrase: options.passphrase,
     });
 
+    onPhase?.('signing-in');
     await loginWallet({
         secretKey: `0x${bytesToHex(wallet.key.secretKey)}`,
         publicKey: wallet.publicKey,

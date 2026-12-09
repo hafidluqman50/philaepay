@@ -3,12 +3,15 @@
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useMemo, useState } from 'react';
-import { formatMicros, micros } from '@/components/pay/money';
+import { micros } from '@/components/pay/money';
 import { PayConfirmSheet } from '@/components/pay/PayConfirmSheet';
 import { findPayee, toPayeeTarget } from '@/components/pay/payees';
 import { Screen } from '@/components/Screen';
+import { PageSkeleton } from '@/components/state/PageSkeleton';
 import { useAuthGuard } from '@/hooks/useAuth';
 import { useAccount, usePayees } from '@/hooks/queries';
+import { usePageState } from '@/hooks/usePageState';
+import { formatToken } from '@/lib/format';
 
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', '⌫'];
 
@@ -29,12 +32,16 @@ const AmountFlow = () => {
     const params = useSearchParams();
     const account = useAccount();
     const payees = usePayees();
-    const targets = useMemo(() => (payees.data ?? []).map(toPayeeTarget), [payees.data]);
+    // `pay` decides for itself here: the amount page has no empty state, so the
+    // payee lookup drives the page and the balance has its own inline error.
+    const state = usePageState(payees);
+    const accountState = usePageState(account);
+    const targets = useMemo(() => (state.kind === 'ready' ? state.data : []).map(toPayeeTarget), [state]);
     const payeeKey = params.get('payee');
     const payeeAddress = params.get('addr');
     const amountParam = params.get('amount');
     const payee = findPayee(targets, payeeKey, payeeAddress);
-    const settled = payeeKey === 'address' || !payees.isPending;
+    const settled = payeeKey === 'address' || state.kind !== 'loading';
     const [value, setValue] = useState(() => initialAmount(amountParam));
     const [open, setOpen] = useState(false);
 
@@ -50,19 +57,34 @@ const AmountFlow = () => {
         }
     }, [ready, settled, payee, router]);
 
-    if (!ready || !payee) {
-        return null;
+    // Loading: the keypad renders with the real layout.
+    if (!ready || state.kind === 'loading') {
+        return <PageSkeleton variant="amount" />;
+    }
+
+    if (!payee) {
+        // Either the shop list failed or this payee is unknown; the effect above
+        // sends both back to the hub, which owns the full-page error. Rendering
+        // the skeleton avoids a blank frame before that navigation runs.
+        return <PageSkeleton variant="amount" />;
     }
 
     const amount = micros(value);
-    const balance = account.data?.balance ?? null;
+    const balance = accountState.kind === 'ready' ? accountState.data.balance : null;
+    const accountAddress = accountState.kind === 'ready' ? accountState.data.address : '';
+    // Error is inline above the button (§3.4): the keypad stays usable.
+    const inlineError = accountState.kind === 'error'
+        ? accountState
+        : state.kind === 'error'
+          ? { message: 'Shops could not load. An address still works.', retry: state.retry }
+          : null;
     const over = balance !== null && amount > balance;
     const canContinue = balance !== null && amount > 0 && amount <= balance;
     const note = balance === null
-        ? 'Balance — tUSD8'
+        ? accountState.kind === 'error' ? 'Balance unavailable' : 'Reading your balance…'
         : over
-          ? `More than your balance of ${formatMicros(balance)}`
-          : `Balance ${formatMicros(balance)} tUSD8`;
+          ? `More than your balance of ${formatToken(balance)}`
+          : `Balance ${formatToken(balance)}`;
 
     const press = (key: string) => {
         setValue((current) => {
@@ -126,6 +148,15 @@ const AmountFlow = () => {
                     ))}
                 </div>
 
+                {inlineError ? (
+                    <div className="flex items-center justify-between gap-8 rounded-card bg-surface px-14 py-10 text-[13px] leading-[1.45] text-red-text">
+                        <span className="min-w-0 flex-1">{inlineError.message}</span>
+                        <button className="shrink-0 cursor-pointer border-0 bg-transparent p-0 font-[600] text-[12px] tracking-[.4px] text-soft" onClick={inlineError.retry} type="button">
+                            Retry
+                        </button>
+                    </div>
+                ) : null}
+
                 <button
                     className="b bp"
                     disabled={!canContinue}
@@ -139,7 +170,7 @@ const AmountFlow = () => {
 
             <PayConfirmSheet
                 amount={amount}
-                account={account.data?.address ?? ''}
+                account={accountAddress}
                 balance={balance ?? 0}
                 onClose={() => setOpen(false)}
                 open={open}
@@ -151,7 +182,7 @@ const AmountFlow = () => {
 
 export default function AmountPage() {
     return (
-        <Suspense fallback={null}>
+        <Suspense fallback={<PageSkeleton variant="amount" />}>
             <AmountFlow />
         </Suspense>
     );

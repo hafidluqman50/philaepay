@@ -7,6 +7,19 @@ import (
 	"time"
 )
 
+type AgentConfig struct {
+	Enabled         bool
+	RequireApproval bool
+	BaseURL         string
+	APIKey          string
+	Model           string
+	Timeout         time.Duration
+	MaxIterations   int
+	HistoryTurns    int
+	SignerSeed      string
+	SignerKeyHash   string
+}
+
 type Config struct {
 	Port                 string
 	DatabaseURL          string
@@ -21,6 +34,7 @@ type Config struct {
 	IndexerChunk         uint64
 	IndexerMaxBackfill   uint64
 	IndexerInterval      time.Duration
+	Agent                AgentConfig
 }
 
 func Load() Config {
@@ -39,7 +53,25 @@ func Load() Config {
 		IndexerChunk:         envUint("INDEXER_CHUNK", 1000),
 		IndexerMaxBackfill:   envUint("INDEXER_MAX_BACKFILL", 0),
 		IndexerInterval:      time.Duration(envUint("INDEXER_POLL_SECONDS", 5)) * time.Second,
+		Agent: AgentConfig{
+			Enabled:         envBool("AGENT_ENABLED", true),
+			RequireApproval: envBool("AGENT_REQUIRE_APPROVAL", true),
+			BaseURL:         env("OPENAI_BASE_URL", "https://api.commandcode.ai/provider/v1"),
+			APIKey:          env("OPENAI_API_KEY", ""),
+			Model:           env("OPENAI_MODEL", "deepseek/deepseek-v4.1-flash"),
+			Timeout:         time.Duration(envUint("AGENT_MODEL_TIMEOUT_SECONDS", 90)) * time.Second,
+			MaxIterations:   int(envUint("AGENT_MAX_ITERATIONS", 8)),
+			HistoryTurns:    int(envUint("AGENT_HISTORY_TURNS", 8)),
+			SignerSeed:      env("AGENT_MLDSA_SEED", ""),
+			SignerKeyHash:   env("AGENT_PK_HASH", ""),
+		},
 	}
+}
+
+// AgentConfig returns the agent settings on their own, so nothing downstream
+// needs the whole Config.
+func (config Config) AgentConfig() AgentConfig {
+	return config.Agent
 }
 
 func loadDotEnv() {

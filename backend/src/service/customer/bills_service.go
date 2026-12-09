@@ -8,15 +8,16 @@ import (
 )
 
 type BillView struct {
-	ID         string     `json:"id"`
-	MerchantID uint64     `json:"merchantId"`
-	Name       string     `json:"name"`
-	Amount     uint64     `json:"amount"`
-	NextDue    time.Time  `json:"nextDue"`
-	Autopay    bool       `json:"autopay"`
-	Category   uint8      `json:"category"`
-	Status     string     `json:"status"`
-	LastUsedAt *time.Time `json:"lastUsedAt"`
+	ID           string     `json:"id"`
+	MerchantID   uint64     `json:"merchantId"`
+	Name         string     `json:"name"`
+	Amount       uint64     `json:"amount"`
+	NextDue      time.Time  `json:"nextDue"`
+	IntervalDays int        `json:"intervalDays"`
+	Autopay      bool       `json:"autopay"`
+	Category     uint8      `json:"category"`
+	Status       string     `json:"status"`
+	LastUsedAt   *time.Time `json:"lastUsedAt"`
 }
 
 type BillsSummary struct {
@@ -45,15 +46,16 @@ func (service *BillsService) List(ctx context.Context, account string) (BillsRes
 
 	for _, bill := range stored {
 		response.Bills = append(response.Bills, BillView{
-			ID:         bill.ID,
-			MerchantID: bill.MerchantID,
-			Name:       bill.Name,
-			Amount:     bill.Amount,
-			NextDue:    bill.NextDue,
-			Autopay:    bill.Autopay,
-			Category:   bill.Category,
-			Status:     bill.Status,
-			LastUsedAt: bill.LastUsedAt,
+			ID:           bill.ID,
+			MerchantID:   bill.MerchantID,
+			Name:         bill.Name,
+			Amount:       bill.Amount,
+			NextDue:      bill.NextDue,
+			IntervalDays: bill.IntervalDays,
+			Autopay:      bill.Autopay,
+			Category:     bill.Category,
+			Status:       bill.Status,
+			LastUsedAt:   bill.LastUsedAt,
 		})
 
 		if bill.Status == "stopped" {
@@ -81,14 +83,15 @@ func (service *BillsService) SetAutopay(ctx context.Context, account string, bil
 	}
 	bill.Autopay = enabled
 	return BillView{
-		ID:         bill.ID,
-		MerchantID: bill.MerchantID,
-		Name:       bill.Name,
-		Amount:     bill.Amount,
-		NextDue:    bill.NextDue,
-		Autopay:    bill.Autopay,
-		Category:   bill.Category,
-		Status:     bill.Status,
-		LastUsedAt: bill.LastUsedAt,
+		ID:           bill.ID,
+		MerchantID:   bill.MerchantID,
+		Name:         bill.Name,
+		Amount:       bill.Amount,
+		NextDue:      bill.NextDue,
+		IntervalDays: bill.IntervalDays,
+		Autopay:      bill.Autopay,
+		Category:     bill.Category,
+		Status:       bill.Status,
+		LastUsedAt:   bill.LastUsedAt,
 	}, nil
 }

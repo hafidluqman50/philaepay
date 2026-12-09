@@ -1,46 +1,52 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Screen } from '@/components/Screen';
 import { Toast } from '@/components/Overlay';
+import { EmptyState } from '@/components/state/EmptyState';
+import { ErrorState } from '@/components/state/ErrorState';
+import { Money } from '@/components/state/money';
+import { PageSkeleton } from '@/components/state/PageSkeleton';
+import { StaleBanner } from '@/components/state/StaleBanner';
 import { useAuthGuard } from '@/hooks/useAuth';
-import { useActivity, useBills, useCreateDecision, useSetAutopay } from '@/hooks/queries';
-import { DEMO_NOW, relativeDays } from '@/lib/format';
-import type { ActivityItem, Bill } from '@/lib/types';
-
-const threeDecimals = (value: number) => (value / 1_000_000).toFixed(3);
+import {
+    useAcceptSubscription,
+    useBills,
+    useCreateDecision,
+    useCreateGrant,
+    useDetectSubscriptions,
+    useGrants,
+    useRevokeGrant,
+} from '@/hooks/queries';
+import { usePageState } from '@/hooks/usePageState';
+import { formatToken, relativeDays } from '@/lib/format';
+import type { Bill, PaymentGrant, SubscriptionCandidate } from '@/lib/types';
 
 const shortDate = (value: string) => new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 
-const shortMonth = (value: string) => new Date(value).toLocaleDateString('en-US', { month: 'short' });
-
-const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '');
-
-const chargesFor = (bill: Bill, activity: ActivityItem[]): ActivityItem[] =>
-    activity
-        .filter((item) => {
-            if (item.kind !== 'out' || item.status !== 'verified') {
-                return false;
-            }
-            const billName = normalize(bill.name);
-            const counterparty = normalize(item.counterparty);
-            return billName.length > 2 && counterparty.length > 2 && (billName.includes(counterparty) || counterparty.includes(billName));
-        })
-        .sort((left, right) => new Date(right.time).getTime() - new Date(left.time).getTime())
-        .slice(0, 3);
-
 const stopButton = 'flex min-h-48 items-center justify-center gap-8 rounded-button bg-transparent px-16 font-[600] text-[14px] tracking-[.4px] text-ink shadow-[inset_0_0_0_1px_#666] transition hover:bg-surface active:scale-[.97]';
+
+/** How long a standing authorization lasts when the owner turns one on. */
+const GRANT_DAYS = 30;
+
+const liveGrant = (grants: PaymentGrant[], billId: string): PaymentGrant | null =>
+    grants.find((grant) => grant.billId === billId && !grant.revokedAt && new Date(grant.expiresAt).getTime() > Date.now()) ?? null;
 
 export default function Bills() {
     const ready = useAuthGuard();
     const bills = useBills();
-    const activity = useActivity(100);
-    const autopay = useSetAutopay();
+    const grants = useGrants();
+    const detect = useDetectSubscriptions();
+    const accept = useAcceptSubscription();
+    const createGrant = useCreateGrant();
+    const revokeGrant = useRevokeGrant();
     const decision = useCreateDecision();
+    const state = usePageState(bills, { isEmpty: (data) => data.bills.length === 0 });
     const [open, setOpen] = useState('');
     const [toast, setToast] = useState('');
     const [busy, setBusy] = useState('');
+    const [tracked, setTracked] = useState<Record<number, Bill>>({});
 
     useEffect(() => {
         if (!toast) {
@@ -50,17 +56,35 @@ export default function Bills() {
         return () => window.clearTimeout(timer);
     }, [toast]);
 
-    if (!ready) {
-        return null;
-    }
+    useEffect(() => {
+        if (ready) {
+            detect.mutate(undefined, { onError: () => undefined });
+        }
+        // One detection run per visit: it reads verified receipts and writes nothing.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [ready]);
 
-    const toggle = async (id: string, enabled: boolean) => {
-        setBusy(id);
+    const grantList = useMemo(() => grants.data ?? [], [grants.data]);
+    const untracked = useMemo(
+        () => (detect.data ?? []).filter((candidate) => !candidate.existing && !tracked[candidate.merchantId]),
+        [detect.data, tracked],
+    );
+
+    const toggle = async (bill: Bill) => {
+        setBusy(bill.id);
         try {
-            await autopay.mutateAsync({ billId: id, enabled });
-            setToast(enabled ? 'Autopay on. The agent will pay this bill.' : 'Autopay off. The agent will ask first.');
+            const live = liveGrant(grantList, bill.id);
+            if (live) {
+                await revokeGrant.mutateAsync(live.id);
+                setToast('Standing permission withdrawn. The agent will ask first.');
+                return;
+            }
+
+            const expiresAt = new Date(Date.now() + GRANT_DAYS * 86_400_000);
+            const grant = await createGrant.mutateAsync({ billId: bill.id, cap: bill.amount, expiresAt });
+            setToast(`Allowed up to ${formatToken(grant.cap)} until ${shortDate(grant.expiresAt)}.`);
         } catch (reason) {
-            setToast(reason instanceof Error ? reason.message : 'Could not change autopay.');
+            setToast(reason instanceof Error ? reason.message : 'Could not change the standing permission.');
         } finally {
             setBusy('');
         }
@@ -78,40 +102,90 @@ export default function Bills() {
         }
     };
 
+    const track = async (candidate: SubscriptionCandidate) => {
+        setBusy(`merchant-${candidate.merchantId}`);
+        try {
+            const bill = await accept.mutateAsync({
+                merchantId: candidate.merchantId,
+                amount: candidate.amount,
+                intervalDays: candidate.intervalDays,
+                nextDue: candidate.nextDue,
+                name: candidate.name,
+            });
+            setTracked((current) => ({ ...current, [candidate.merchantId]: bill }));
+            setToast(`${bill.name} is tracked now.`);
+        } catch (reason) {
+            setToast(reason instanceof Error ? reason.message : 'Could not track this subscription.');
+        } finally {
+            setBusy('');
+        }
+    };
+
+    if (!ready || state.kind === 'loading') {
+        return <PageSkeleton variant="bills" />;
+    }
+
+    if (state.kind === 'error') {
+        return (
+            <Screen>
+                <div className="px-22 pt-24">
+                    <Head />
+                </div>
+                <ErrorState message={state.message} onRetry={state.retry} />
+            </Screen>
+        );
+    }
+
+    if (state.kind === 'empty') {
+        return (
+            <Screen>
+                <div className="flex flex-col gap-14 px-22 pt-24">
+                    <Head />
+                    <EmptyState
+                        action={<Link className="b bp" href="/app/merchant/register">Register a merchant</Link>}
+                        hint="A subscription appears here once a merchant records the first charge."
+                        reason={state.reason}
+                        title="No bills yet"
+                    />
+                </div>
+            </Screen>
+        );
+    }
+
+    const data = state.data;
+
     return (
         <Screen>
             <Toast message={toast} />
+            {state.stale ? <StaleBanner onRetry={state.retry} /> : null}
             <div className="flex flex-col gap-14 px-22 pt-24">
-                <div className="flex items-center justify-between gap-12">
-                    <span className="font-[600] text-[18px]">Bills</span>
-                    <span className="font-[600] text-[12px] uppercase tracking-[.6px] text-muted">Running</span>
-                </div>
+                <Head />
 
                 <div className="stg flex flex-col gap-14">
                     <div className="grid grid-cols-2 gap-8">
                         <div className="rounded-card bg-surface p-12">
                             <div className="font-[600] text-[12px] uppercase tracking-[.6px] text-muted">Per month</div>
-                            <div className="font-[300] text-[28px]">{threeDecimals(bills.data?.summary.perMonth ?? 0)}</div>
+                            <div className="font-[300] text-[20px]"><Money micros={data.summary.perMonth} /></div>
                         </div>
                         <div className="rounded-card bg-surface p-12">
                             <div className="font-[600] text-[12px] uppercase tracking-[.6px] text-muted">Next 7 days</div>
-                            <div className="font-[300] text-[28px]">{threeDecimals(bills.data?.summary.nextSeven ?? 0)}</div>
+                            <div className="font-[300] text-[20px]"><Money micros={data.summary.nextSeven} /></div>
                         </div>
                     </div>
 
-                    {bills.data?.bills.map((bill) => {
+                    {data.bills.map((bill) => {
                         const expanded = open === bill.id;
                         const stopped = bill.status === 'stopped';
                         const days = relativeDays(bill.nextDue);
-                        const autopayOn = bill.autopay && !stopped;
+                        const grant = liveGrant(grantList, bill.id);
+                        const allowed = Boolean(grant) && !stopped;
                         const cycle = stopped ? 0 : Math.round(100 - (Math.min(days, 30) / 30) * 100);
-                        const charges = chargesFor(bill, activity.data ?? []);
                         const lastUsed = bill.lastUsedAt;
-                        const unusedDays = lastUsed ? Math.max(0, Math.round((DEMO_NOW.getTime() - new Date(lastUsed).getTime()) / 86_400_000)) : 0;
-                        const meta = lastUsed && unusedDays >= 14 ? `Not opened since ${shortDate(lastUsed)}` : bill.category === 4 ? 'Utility bill · monthly' : 'Subscription · monthly';
+                        const unusedDays = lastUsed ? Math.max(0, Math.round((Date.now() - new Date(lastUsed).getTime()) / 86_400_000)) : 0;
+                        const meta = lastUsed && unusedDays >= 14 ? `Not opened since ${shortDate(lastUsed)}` : bill.category === 4 ? 'Utility bill · monthly' : `Subscription · every ${bill.intervalDays} days`;
                         const next = stopped ? 'Stopped by you · no more charges' : `Renews ${shortDate(bill.nextDue)} · in ${days} days`;
-                        const status = stopped ? 'Stopped' : autopayOn ? 'Autopay' : 'Ask me first';
-                        const statusColor = stopped ? 'text-muted' : autopayOn ? 'text-green-text' : 'text-red-text';
+                        const status = stopped ? 'Stopped' : allowed ? 'Autopay' : 'Ask me first';
+                        const statusColor = stopped ? 'text-muted' : allowed ? 'text-green-text' : 'text-red-text';
                         const edge = stopped ? 'shadow-[inset_3px_0_0_#303030]' : days <= 4 ? 'shadow-[inset_3px_0_0_#da291c]' : 'shadow-[inset_3px_0_0_#666]';
                         const edgeBar = stopped ? 'bg-surface' : days <= 4 ? 'bg-red' : 'bg-outline';
                         return (
@@ -120,7 +194,7 @@ export default function Bills() {
                                     <div className="flex min-w-0 flex-1 flex-col gap-4">
                                         <div className="flex items-center justify-between gap-12">
                                             <span className="font-[600] text-[15px]">{bill.name}</span>
-                                            <span className="font-[600] text-[16px]">{stopped ? '—' : threeDecimals(bill.amount)}</span>
+                                            <span className="font-[600] text-[16px]">{stopped ? '—' : <Money micros={bill.amount} />}</span>
                                         </div>
                                         <div className="flex items-center justify-between gap-12 text-[13px] text-muted">
                                             <span>{meta}</span>
@@ -134,30 +208,26 @@ export default function Bills() {
                                 </button>
                                 {expanded ? (
                                     <div className="stg flex flex-col gap-10 border-t border-hairline px-16 pb-16">
-                                        <div className="pt-12 text-[13px] text-muted">Last 3 charges, from verified receipts</div>
-                                        <div className="flex gap-8">
-                                            {[0, 1, 2].map((index) => {
-                                                const charge = charges[index];
-                                                return (
-                                                    <span key={index} className="flex-1 rounded-[4px] bg-surface p-8 text-center text-[13px]">
-                                                        <span className="block text-[11px] text-muted">{charge ? shortMonth(charge.time) : '—'}</span>
-                                                        {charge ? threeDecimals(charge.amount) : '—'}
-                                                    </span>
-                                                );
-                                            })}
-                                        </div>
+                                        <div className="pt-12 text-[13px] text-muted">Renews every {bill.intervalDays} days, from the bill row</div>
                                         <div className="flex items-center justify-between gap-12">
-                                            <span className="text-[14px]">Agent pays automatically</span>
+                                            <div className="flex flex-col gap-2">
+                                                <span className="text-[14px]">Allow this bill to renew automatically</span>
+                                                <span className="text-[12px] text-muted">
+                                                    {grant
+                                                        ? `Up to ${formatToken(grant.cap)} until ${shortDate(grant.expiresAt)}`
+                                                        : `Up to ${formatToken(bill.amount)} for ${GRANT_DAYS} days, signed on this device`}
+                                                </span>
+                                            </div>
                                             <button
-                                                aria-label={`Autopay ${bill.name}`}
-                                                aria-pressed={autopayOn}
+                                                aria-label={`Standing permission for ${bill.name}`}
+                                                aria-pressed={allowed}
                                                 className="sw"
-                                                disabled={busy === bill.id}
-                                                onClick={() => toggle(bill.id, !bill.autopay)}
-                                                style={{ background: autopayOn ? '#03904a' : '#303030' }}
+                                                disabled={busy === bill.id || stopped}
+                                                onClick={() => void toggle(bill)}
+                                                style={{ background: allowed ? '#03904a' : '#303030' }}
                                                 type="button"
                                             >
-                                                <span style={{ transform: autopayOn ? 'translateX(18px)' : 'none' }} />
+                                                <span style={{ transform: allowed ? 'translateX(18px)' : 'none' }} />
                                             </button>
                                         </div>
                                         <Link className="flex min-h-[36px] items-center justify-center rounded-button px-12 font-[600] text-[13px] tracking-[.4px] text-muted shadow-[inset_0_0_0_1px_#666]" href={`/app/merchant/${bill.merchantId}`}>
@@ -173,8 +243,42 @@ export default function Bills() {
                             </div>
                         );
                     })}
+
+                    {untracked.length > 0 ? (
+                        <div className="flex flex-col gap-10">
+                            <div className="font-[600] text-[12px] uppercase tracking-[.6px] text-muted">Detected, not tracked</div>
+                            {untracked.map((candidate) => (
+                                <div key={`candidate-${candidate.merchantId}`} className="flex flex-col gap-8 rounded-card bg-sheet p-14 shadow-[inset_3px_0_0_#da291c]">
+                                    <div className="flex items-center justify-between gap-12">
+                                        <span className="font-[600] text-[15px]">{candidate.name}</span>
+                                        <span className="font-[600] text-[15px]"><Money micros={candidate.amount} /></span>
+                                    </div>
+                                    <div className="text-[13px] text-muted">
+                                        {candidate.occurrences} verified receipts every ~{candidate.intervalDays} days · last {shortDate(candidate.lastPaidAt)}
+                                    </div>
+                                    <button
+                                        className="flex min-h-[40px] items-center justify-center rounded-button bg-red px-16 font-[600] text-[14px] tracking-[.4px] text-white transition active:scale-[.97]"
+                                        disabled={busy === `merchant-${candidate.merchantId}` || accept.isPending}
+                                        onClick={() => void track(candidate)}
+                                        type="button"
+                                    >
+                                        Track this subscription
+                                    </button>
+                                </div>
+                            ))}
+                        </div>
+                    ) : null}
                 </div>
             </div>
         </Screen>
+    );
+}
+
+function Head() {
+    return (
+        <div className="flex items-center justify-between gap-12">
+            <span className="font-[600] text-[18px]">Bills</span>
+            <span className="font-[600] text-[12px] uppercase tracking-[.6px] text-muted">Running</span>
+        </div>
     );
 }

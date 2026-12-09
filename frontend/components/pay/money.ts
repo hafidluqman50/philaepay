@@ -1,3 +1,5 @@
+import { formatToken } from '@/lib/format';
+
 export const micros = (value: string): number => {
     if (!value) {
         return 0;
@@ -7,7 +9,9 @@ export const micros = (value: string): number => {
     return Number(whole || '0') * 1_000_000 + Number(scale);
 };
 
-export const formatMicros = (value: number): string => {
-    const amount = Math.round(value) / 1_000_000;
-    return Math.abs(amount * 100 - Math.round(amount * 100)) < 1e-6 ? amount.toFixed(2) : amount.toFixed(3);
-};
+/**
+ * The keypad amount as text: the same rounding rule as every other amount in
+ * the app, through `formatToken`, without the ticker because the keypad prints
+ * the unit in its own span. Nothing here pads to a fixed number of decimals.
+ */
+export const formatMicros = (value: number): string => formatToken(value, { ticker: '' });

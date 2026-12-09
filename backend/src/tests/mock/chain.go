@@ -2,6 +2,7 @@ package mock
 
 import (
 	"context"
+	"math/big"
 	"sync"
 	"time"
 
@@ -92,6 +93,14 @@ func (chain *Chain) AccountVerifier(ctx context.Context, account string) (common
 
 func (chain *Chain) DeployAccount(ctx context.Context, pkHash string, salt string) (string, error) {
 	return "0xmock-deploy", nil
+}
+
+func (chain *Chain) TokenMeta(ctx context.Context) (string, uint8, error) {
+	return "tUSD8", 6, nil
+}
+
+func (chain *Chain) RevokeSession(ctx context.Context, account string, key string, nonce *big.Int, deadline uint64, signature []byte) (string, error) {
+	return "0xmock-revoke", nil
 }
 
 var _ external.Client = (*Chain)(nil)
