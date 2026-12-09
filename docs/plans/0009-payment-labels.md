@@ -2,13 +2,14 @@
 
 | | |
 |---|---|
-| **Version** | 1.4 |
+| **Version** | 1.5 |
 | **Status** | Draft for review |
 | **Date Created** | 2026-12-09 |
 | **Last Updated** | 2026-12-09 |
 
 | Version | Date | Change |
 |---|---|---|
+| 1.5 | 2026-12-09 | Owner correction: the relay may write. The rule is one row per payment, not one writer. §3.0 replaces "indexer is the only writer" with the merge order: the relay inserts immediately after confirmation, the indexer completes the same row instead of inserting a second one, and the unique indexes make a duplicate impossible. |
 | 1.4 | 2026-12-09 | Owner decision, planned and not yet implemented: the one table is `transfers`, not a new `payments` table, and there is no new repository. The indexer is the only writer of rows; the relay only returns a view; `ReceiptRepository` is deleted and a receipt becomes `transfer.Receipt()`. No code is written until this version is approved. |
 | 1.3 | 2026-12-09 | Owner decision: a payment is either `recurring` or `one_time`; the prepaid kind is removed from the schema, the UI, the DoD and the open decisions. |
 | 1.2 | 2026-12-09 | Owner decision: no separate label table and no new repository. The label lives on the payment row, and the payment repository carries the two label methods. §3.2, §3.3, §3.4, §4, §5 and §2 follow. |
@@ -33,8 +34,8 @@ Two things are missing:
 3. No endpoint and no UI exists that creates a bill without a payment reference.
 4. A `one_time` label creates nothing beyond the label itself.
 5. A label whose payee has no contract code is stored, and its bill is marked `payable: false`; no pay action is offered for it.
-6. One on-chain payment yields exactly one `transfers` row, whichever log the indexer stores first.
-7. The indexer never overwrites an attestation column; asserted by a test that runs the indexer upsert over a relay-written row.
+6. One on-chain payment yields exactly one `transfers` row, whichever writes first: relay-then-indexer, indexer-then-relay, or both.
+7. The indexer completes a relay-written row instead of inserting a second one, and never overwrites an attestation column; asserted by tests that run the indexer over a relay row and the relay over an indexed row.
 8. Statement, activity and receipts read only `transfers`; the merge and dedupe code is deleted.
 9. The Supabase backfill matches the pre-migration statement counts per account, or the cutover does not happen.
 10. `go test ./...`, `npx tsc --noEmit` and `npx next build` pass, and the new tests cover the cases above.
@@ -57,9 +58,28 @@ CREATE UNIQUE INDEX transfers_digest ON transfers (receipt_digest) WHERE receipt
 
 `receipt_digest` already existed. A plain transfer keeps it null and `status='no_receipt'`; a router payment gets the attestation filled in.
 
-**One writer.** The indexer reads both logs of a transaction — the `Transfer` log and the `ReceiptPaid` log — and writes exactly one row: transfers are stored first, then the attestation is attached to the matching row by `(tx_hash, from, to, amount)`. The relay writes nothing and only returns the view, which is what removed the double-count at its root. `UpsertAttestation` is the single function allowed to write those columns.
+**Two writers, one row.** The relay writes immediately after the transaction confirms, because it already knows the terms and does not have to wait for the indexer's poll. The indexer completes the same row instead of creating another one. The ordering rule is what makes that safe:
 
-**Supabase.** The migration runs there through `bootstrap.Migrate` — deterministic SQL, not dashboard edits — over the session-pooler connection. Because production has real rows, the count comparison in DoD 9 is mandatory: per account and per month, the new single-table numbers must equal what the statement produced before the cutover, or the release is not cut and `receipts` stays.
+```text
+relay, after sendLegacy returns:
+  INSERT transfers (tx_hash, receipt_digest, account, to, amount, merchant_id,
+                     category, items_hash, issued_at, decision_hash, signer,
+                     agent_id, key_hash, status='verified', kind='payment',
+                     log_index = the ReceiptPaid log's index if it can be read, else 0)
+  ON CONFLICT (receipt_digest) DO NOTHING
+
+indexer, per Transfer log:
+  FindMatch(tx_hash, from, to, amount)
+    found  -> UpdateChainPosition(row, block_number, log_index, block_time)   -- completes it
+    absent -> INSERT ... ON CONFLICT (tx_hash, log_index) DO NOTHING          -- plain transfer
+
+indexer, per ReceiptPaid log:
+  FindMatch(tx_hash, account, to, amount)
+    found  -> UpsertAttestation(row) only where receipt_digest IS NULL       -- fills, never overwrites
+    absent -> skip; the transfer log for this tx is processed first in the same range
+```
+
+Guards: `UNIQUE (receipt_digest) WHERE receipt_digest IS NOT NULL` and `UNIQUE (tx_hash, log_index) WHERE log_index > 0`. A relay row with `log_index = 0` is matched and completed by the indexer through `FindMatch`, not inserted again — that lookup is the existing behaviour that already fixed the earlier double-count.
 
 **Backfill.** `bootstrap.Migrate` copies the old `receipts` rows onto their transfers (`UPDATE … FROM receipts` matched on tx hash, recipient and amount, guarded by `receipt_digest IS NULL`) before the unique index is created. The `receipts` table is left in place as a rollback path for one release and is no longer read or written by the application.
 
