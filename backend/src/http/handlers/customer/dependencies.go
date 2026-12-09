@@ -23,6 +23,7 @@ func Configure(services *service.Registry) {
 	activityService = services.Activity
 	statementService = services.Statement
 	billsService = services.Bills
+	transferService = services.Transfer
 	checkoutService = services.Checkout
 	payeeService = services.Payee
 	receiptService = services.Receipt
