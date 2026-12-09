@@ -2,13 +2,14 @@
 
 | | |
 |---|---|
-| **Version** | 1.6 |
+| **Version** | 1.7 |
 | **Status** | Draft for review |
 | **Date Created** | 2026-12-09 |
 | **Last Updated** | 2026-12-09 |
 
 | Version | Date | Change |
 |---|---|---|
+| 1.7 | 2026-12-09 | Consistency pass over the decisions already made. §3.3 keys the label by `transfers.id`; §4 no longer lists label model/repository/service files and points the relay at the Transfer log; §5 uses `Transfer`/`TransferRepository` with no `PeriodEnd`; D-1 answers `transfers.id`. No code changed. |
 | 1.6 | 2026-12-09 | Owner correction: the relay reads the log from the receipt it already waits for, so `log_index` is always known at write time. The NULL placeholder and the partial index are gone; identity is `UNIQUE (tx_hash, log_index)` for every row. |
 | 1.5 | 2026-12-09 | Owner correction: the relay may write. The rule is one row per payment, not one writer. §3.0 replaces "indexer is the only writer" with the merge order: the relay inserts immediately after confirmation, the indexer completes the same row instead of inserting a second one, and the unique indexes make a duplicate impossible. |
 | 1.4 | 2026-12-09 | Owner decision, planned and not yet implemented: the one table is `transfers`, not a new `payments` table, and there is no new repository. The indexer is the only writer of rows; the relay only returns a view; `ReceiptRepository` is deleted and a receipt becomes `transfer.Receipt()`. No code is written until this version is approved. |
@@ -122,7 +123,7 @@ DELETE /customer/payments/:id/label
 GET    /customer/payments?label=recurring
 ```
 
-`:id` is `payments.id`. `POST` is idempotent: labelling the same payment twice leaves one label and one bill. `DELETE` clears the columns and deletes the bill the label created, so a wrong label is repairable instead of permanent.
+`:id` is `transfers.id`. `POST` is idempotent: labelling the same payment twice leaves one label and one bill. `DELETE` clears the columns and deletes the bill the label created, so a wrong label is repairable instead of permanent.
 
 ### 3.4 Interaction with detection
 
@@ -141,39 +142,40 @@ Bills lists only bills derived from recurring labels. Subscriptions lists paymen
 ```text
 backend/
 ├── src/model/transfer.go                               [MODIFY] attestation + label columns, Receipt() view
-├── src/model/receipt.go                                [KEEP] API view only, no table writes
+├── src/model/receipt.go                                [KEEP] API view only, never written
 ├── src/repository/transfer_repository.go               [MODIFY] UpsertAttestation, GetByDigest, ListReceipts, SetLabel, ClearLabel
-├── src/repository/receipt_repository.go                [DELETE] done
-├── src/service/indexer/*                               [MODIFY] writes payments, upsert-only, never overwrites attestation
-├── src/service/customer/{statement,activity,receipt,payee}_service.go [MODIFY] read payments
-├── src/service/customer/relay_service.go               [MODIFY] insert canonical row from the ReceiptPaid log
-├── src/bootstrap/migrate.go                            [MODIFY] create payments, backfill, cutover guard
+├── src/repository/receipt_repository.go                [DELETE] folded into transfers
+├── src/indexer/indexer.go                              [MODIFY] upsert on (tx_hash, log_index), fill only, never overwrite attestation
+├── src/service/customer/relay_service.go               [MODIFY] write the row from the Transfer log of its receipt
+├── src/service/customer/{statement,activity,receipt}_service.go [MODIFY] read transfers only
+├── src/service/agent/data_service.go                   [MODIFY] receipts are transfers with an attestation
+├── src/service/agent/receipt_reader.go                 [NEW] adapter over TransferRepository
 ├── src/http/handlers/customer/payment_label.go         [NEW] Label, Unlabel (thin: parse, one service call)
 ├── src/http/routes/customer/router.go                  [MODIFY] three routes
-└── src/bootstrap/migrate.go                            [MODIFY] table + unique index
+└── src/bootstrap/migrate.go                            [MODIFY] columns, backfill from receipts, unique indexes
 
 frontend/
-├── lib/api.ts                                          [MODIFY] labelPayment, unlabelPayment, listLabels
+├── lib/api.ts                                          [MODIFY] labelPayment, unlabelPayment, listPayments
 ├── lib/types.ts                                        [MODIFY] PaymentLabel, LabelKind
-├── hooks/queries.ts                                    [MODIFY] useLabels, useLabelPayment, useUnlabelPayment
+├── hooks/queries.ts                                    [MODIFY] usePayments, useLabelPayment, useUnlabelPayment
 ├── app/app/statement/page.tsx                          [MODIFY] label action on a payment row
-├── components/payments/LabelSheet.tsx                  [NEW] three choices + interval or end date
-└── app/app/bills/page.tsx                              [MODIFY] Subscriptions filter reads labels
+├── components/payments/LabelSheet.tsx                  [NEW] two choices: recurring (with interval) or one-time
+└── app/app/bills/page.tsx                              [MODIFY] Subscriptions filter reads the label columns
 ```
+
+No new model and no new repository: the label is four columns on `transfers`, written through two methods on the existing `TransferRepository`.
 
 Reuse check for every `[NEW]` file:
 
-- **`model/payment_label.go`** — read: `model/bill.go`, `model/receipt.go`. A label is not a bill: it describes the payment, and one bill is derived from it. Storing it on `bills` would lose the label of a `one_time` payment, which has no bill.
-- **`payment_label_repository.go`** — read: `repository/bill_repository.go`, `receipt_repository.go`. Same GORM conventions; no generic helper exists for an upsert keyed by `(account, ref)`, and a label must be replaceable.
-- **`payment_label_service.go`** — read: `service/customer/bills_service.go`. Bills service only lists and toggles autopay; it has no creation path, and this plan deliberately does not add one there.
-- **`handlers/customer/payment_label.go`** — read: `handlers/customer/bills.go`. Same shape: parse, validate, one service call, map the error.
-- **`components/payments/LabelSheet.tsx`** — read: `components/Overlay.tsx` (`Sheet`), `components/pay/PayConfirmSheet.tsx` for the sheet anatomy. No existing sheet offers a three-way choice with a conditional date or interval input.
+- **`src/service/agent/receipt_reader.go`** — read: `service/agent/stores.go` (`ReceiptReader`), `repository/transfer_repository.go`. The detector expects `[]model.Receipt`; the adapter keeps that contract while reading the single table, so no detector code changes.
+- **`handlers/customer/payment_label.go`** — read: `handlers/customer/bills.go`. Same shape: parse, validate, one service call, map the error. It is the only new file on the HTTP side.
+- **`components/payments/LabelSheet.tsx`** — read: `components/Overlay.tsx` (`Sheet`), `components/pay/PayConfirmSheet.tsx` for the sheet anatomy. No existing sheet offers a recurring/one-time choice with an interval input.
 
 ## 5. Code Shape
 
 ```go
 // model: the label is part of the payment row
-type Payment struct {
+type Transfer struct {
     // … the fields of §3.0 …
     LabelKind    *string    `gorm:"column:label_kind"`
     IntervalDays *int       `gorm:"column:interval_days"`
@@ -181,22 +183,21 @@ type Payment struct {
     LabelSource  *string    `gorm:"column:label_source"`
 }
 
-// repository: no new repository, two methods on the existing one
-func (repository *PaymentRepository) SetLabel(ctx context.Context, id uint, label LabelFields) (model.Payment, error)
-func (repository *PaymentRepository) ClearLabel(ctx context.Context, id uint) (model.Payment, error)
+// repository: two methods on the existing one, no new repository
+func (repository *TransferRepository) SetLabel(ctx context.Context, account string, id uint, kind string, intervalDays *int) (model.Transfer, error)
+func (repository *TransferRepository) ClearLabel(ctx context.Context, account string, id uint) (model.Transfer, error)
 
 // service
 type LabelInput struct {
-    Kind         string     // recurring | one_time
-    IntervalDays int
-    PeriodEnd    *time.Time
+    Kind         string // recurring | one_time
+    IntervalDays int    // required when recurring, 1..366
 }
 
-func (service *PaymentService) Label(ctx context.Context, account string, paymentID uint, input LabelInput) (PaymentView, error)
-func (service *PaymentService) Unlabel(ctx context.Context, account string, paymentID uint) error
+func (service *PaymentLabelService) Label(ctx context.Context, account string, paymentID uint, input LabelInput) (model.Transfer, error)
+func (service *PaymentLabelService) Unlabel(ctx context.Context, account string, paymentID uint) error
 ```
 
-`Label` resolves the payment it refers to (receipt by digest, or transfer by `txHash:logIndex`), rejects a ref that does not belong to the account, validates `kind`, then in one transaction upserts the label and — only for `recurring` — upserts the derived bill keyed by the label id. `Unlabel` deletes both. No code path creates a bill without a label.
+`Label` loads the transfer by id, rejects one that does not belong to the account, validates `kind` and `intervalDays`, then in one transaction writes the four columns and — only for `recurring` — upserts the derived bill keyed by the payment id. `Unlabel` clears the columns and deletes that bill. No code path creates a bill without a labelled payment.
 
 ## 6. UI/UX Changes
 
@@ -228,13 +229,13 @@ Expected: recurring creates one bill with the right `next_due`; labelling twice 
 **Step 2 — endpoints**
 
 ```bash
-curl -sX POST localhost:8080/api/v1/customer/payments/$REF/label \
+curl -sX POST localhost:8080/api/v1/customer/payments/$ID/label \
   -H "Authorization: Bearer $TOKEN" -d '{"kind":"recurring","intervalDays":30}'
 curl -s localhost:8080/api/v1/customer/bills -H "Authorization: Bearer $TOKEN"
-curl -sX DELETE localhost:8080/api/v1/customer/payments/$REF/label -H "Authorization: Bearer $TOKEN"
+curl -sX DELETE localhost:8080/api/v1/customer/payments/$ID/label -H "Authorization: Bearer $TOKEN"
 ```
 
-Expected: one bill, then none; no endpoint exists that creates a bill without a ref.
+Expected: one bill, then none; no endpoint exists that creates a bill without a payment id.
 
 **Step 3 — gates**
 
@@ -246,5 +247,5 @@ cd frontend && npx tsc --noEmit && npx next build
 
 | ID | Decision | Blocks | Proposal |
 |---|---|---|---|
-| D-1 | What identifies a payment | `ref` format, indexes | **Resolved by §3.0: the `payments.id`.** A label stores `payment_id`; the digest and the tx hash stay available on the row. |
+| D-1 | What identifies a payment | `ref` format, indexes | **Resolved by §3.0: `transfers.id`.** The label is written on that row; the digest and the tx hash stay available beside it. |
 | D-2 | Relabel: replace the existing terms, or refuse and require unlabel first | the POST contract | Replace. A wrong label should be one action to fix. |
