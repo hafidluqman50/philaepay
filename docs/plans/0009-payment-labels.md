@@ -33,9 +33,9 @@ Two things are missing:
 3. No endpoint and no UI exists that creates a bill without a payment reference.
 4. A `one_time` label creates nothing beyond the label itself.
 5. A label whose payee has no contract code is stored, and its bill is marked `payable: false`; no pay action is offered for it.
-6. One on-chain payment yields exactly one `payments` row, whether the relay wrote it first, the indexer did, or both did.
+6. One on-chain payment yields exactly one `transfers` row, whichever log the indexer stores first.
 7. The indexer never overwrites an attestation column; asserted by a test that runs the indexer upsert over a relay-written row.
-8. Statement, activity and receipts read only `payments`; the merge and dedupe code is deleted.
+8. Statement, activity and receipts read only `transfers`; the merge and dedupe code is deleted.
 9. The Supabase backfill matches the pre-migration statement counts per account, or the cutover does not happen.
 10. `go test ./...`, `npx tsc --noEmit` and `npx next build` pass, and the new tests cover the cases above.
 
