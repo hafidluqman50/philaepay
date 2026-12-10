@@ -108,7 +108,9 @@ export default function Bills() {
         }
     };
 
-    const labelable = (activity.data ?? []).filter((item) => item.kind === 'out' && !item.labelKind);
+    // Only a payment that exists as a row can be labeled: id 0 is a chain-only
+// entry the label endpoint would answer with 404.
+    const labelable = (activity.data ?? []).filter((item) => item.kind === 'out' && !item.labelKind && item.id > 0);
 
     const saveLabel = async (input: { kind: 'recurring' | 'one_time'; intervalDays?: number }) => {
         if (!labelTarget) {

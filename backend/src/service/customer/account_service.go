@@ -3,13 +3,20 @@ package customer
 import (
 	"context"
 	"encoding/hex"
+	"log"
 	"math/big"
 	"net/http"
 	"strings"
+	"time"
 
 	apperror "philaepay/backend/src/app"
+	"philaepay/backend/src/model"
+	"philaepay/backend/src/repository"
 	"philaepay/backend/src/service/external"
 )
+
+// transferSelector is the first four bytes of keccak("transfer(address,uint256)").
+const transferSelector = "a9059cbb"
 
 type AccountView struct {
 	Address string `json:"address"`
@@ -17,7 +24,10 @@ type AccountView struct {
 }
 
 type AccountService struct {
-	Chain external.Client
+	Chain     external.Client
+	Transfers *repository.TransferRepository
+	Users     *repository.UserRepository
+	Token     string
 }
 
 func (service *AccountService) Get(ctx context.Context, address string) (AccountView, error) {
@@ -38,6 +48,7 @@ type AccountExecuteInput struct {
 }
 
 type AccountExecuteView struct {
+	ID     uint   `json:"id"`
 	TxHash string `json:"txHash"`
 }
 
@@ -86,5 +97,79 @@ func (service *AccountService) Execute(ctx context.Context, input AccountExecute
 		return AccountExecuteView{}, err
 	}
 
-	return AccountExecuteView{TxHash: txHash}, nil
+	view := AccountExecuteView{TxHash: txHash}
+	// A token transfer is a payment: the row must exist before the response, or
+	// the owner has nothing to label and the bill that follows can never be born.
+	if id, err := service.recordTransfer(ctx, input.Account, input.Target, txHash, data); err != nil {
+		log.Printf("account: %s moved but its row was not written: %v", txHash, err)
+	} else {
+		view.ID = id
+	}
+
+	return view, nil
+}
+
+// recordTransfer writes the row for a plain token transfer this account just
+// made. It reads the receipt's own Transfer log, so the log index, block and
+// sender are the chain's values, never guesses.
+func (service *AccountService) recordTransfer(ctx context.Context, account string, target string, txHash string, data []byte) (uint, error) {
+	if service.Transfers == nil || service.Users == nil || service.Token == "" {
+		return 0, nil
+	}
+	if !strings.EqualFold(target, service.Token) {
+		return 0, nil
+	}
+
+	to, amount, ok := decodeTransfer(data)
+	if !ok {
+		return 0, nil
+	}
+
+	var (
+		from        string
+		logIndex    uint
+		blockNumber uint64
+		blockTime   time.Time
+		readErr     error
+	)
+	for attempt := 0; attempt < 4; attempt += 1 {
+		from, logIndex, blockNumber, blockTime, readErr = service.Chain.PaymentLog(ctx, txHash, to, amount)
+		if readErr == nil {
+			break
+		}
+		time.Sleep(400 * time.Millisecond)
+	}
+	if readErr != nil {
+		return 0, readErr
+	}
+
+	user, err := service.Users.EnsureByAddress(ctx, account)
+	if err != nil {
+		return 0, err
+	}
+
+	row := model.Transfer{
+		UserID: user.ID, Account: account,
+		TxHash: txHash, LogIndex: logIndex, BlockNumber: blockNumber, BlockTime: blockTime,
+		From: from, To: to, Amount: amount, Status: "confirmed", Kind: "transfer",
+	}
+	saved, err := service.Transfers.UpsertAttestation(ctx, row)
+	if err != nil {
+		return 0, err
+	}
+
+	return saved.ID, nil
+}
+
+// decodeTransfer reads transfer(address,uint256) calldata.
+func decodeTransfer(data []byte) (string, uint64, bool) {
+	if len(data) != 68 || hex.EncodeToString(data[:4]) != transferSelector {
+		return "", 0, false
+	}
+	address := "0x" + hex.EncodeToString(data[16:36])
+	amount := new(big.Int).SetBytes(data[36:68])
+	if !amount.IsUint64() {
+		return "", 0, false
+	}
+	return address, amount.Uint64(), true
 }

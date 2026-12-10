@@ -6,7 +6,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useReducer, useState } from 'react';
 import { Sheet } from '@/components/Overlay';
 import { relayPayment } from '@/lib/api';
-import { sendTransfer, signMerchantPayment } from '@/lib/chain';
+import { ensureRouterAllowance, sendTransfer, signMerchantPayment } from '@/lib/chain';
 import { formatToken, shortAddress } from '@/lib/format';
 import { canRetry, hashOf, isInFlight, reduceTx } from '@/lib/tx';
 import type { TxPhase } from '@/lib/tx';
@@ -206,7 +206,7 @@ const PayConfirmSheet = ({ open, onClose, payee, amount, balance, account }: Pay
     const isMerchant = payee.kind === 'merchant';
     const note = isMerchant ? 'Amount you entered' : 'Plain transfer';
     const receiptLine = isMerchant
-        ? 'The shop signs your receipt. You will see it right after paying.'
+        ? 'Your receipt is recorded on Aevum with the payment. You will see it right after paying.'
         : 'No receipt: this is not a registered shop. Check the address, a send cannot be undone.';
     const locked = !getWalletSession();
     const working = isInFlight(phase);
@@ -262,6 +262,7 @@ const PayConfirmSheet = ({ open, onClose, payee, amount, balance, account }: Pay
         dispatch({ type: 'start' });
         try {
             if (isMerchant) {
+                await ensureRouterAllowance(amount);
                 const signed = await signMerchantPayment({
                     merchantId: payee.merchantId ?? 0,
                     to: payee.to,

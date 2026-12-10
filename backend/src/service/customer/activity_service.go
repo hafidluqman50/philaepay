@@ -43,7 +43,9 @@ func (service *ActivityService) List(ctx context.Context, address string, limitV
 
 	items := make([]ActivityItem, 0, len(transfers))
 	for _, transfer := range transfers {
-		item := ActivityItem{Amount: transfer.Amount, Time: transfer.BlockTime}
+		// The row id is what the label endpoint takes: an item without it looks
+		// like a payment that does not exist, and every label attempt becomes /0.
+		item := ActivityItem{ID: transfer.ID, Amount: transfer.Amount, Time: transfer.BlockTime}
 
 		if transfer.Kind == "topup" {
 			item.Kind = "topup"

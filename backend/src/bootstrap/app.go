@@ -56,7 +56,7 @@ func Run() {
 
 	chain := external.NewClient(cfg.RPCURL, cfg.RouterAddress, cfg.TUSD8Address, sessionKey)
 
-	serviceRegistry := service.NewRegistry(service.Config{Repos: registry, Chain: chain, Agent: cfg.Agent, Signer: signer})
+	serviceRegistry := service.NewRegistry(service.Config{Repos: registry, Chain: chain, Agent: cfg.Agent, Signer: signer, Token: cfg.TUSD8Address})
 
 	data := &agentsvc.AgentData{TransferRepo: registry.Transfers, BillRepo: registry.Bills, Chain: chain}
 

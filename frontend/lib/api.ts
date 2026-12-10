@@ -126,7 +126,7 @@ export async function accountExecute(input: {
     data: string;
     nonce: string;
     signature: string;
-}): Promise<{ txHash: string }> {
+}): Promise<{ txHash: string; id: number }> {
     return request('/customer/account/execute', { method: 'POST', body: JSON.stringify(input) });
 }
 

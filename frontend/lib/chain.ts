@@ -284,7 +284,47 @@ async function ensureAllowance(
  * A plain transfer: the account authorizes a token transfer directly with its
  * ML-DSA key. No merchant and no receipt, but real funds move.
  */
-export async function sendTransfer(to: string, amount: number): Promise<{ txHash: string }> {
+/**
+ * The router pulls tUSD8 with transferFrom, so the account must approve it once.
+ * Without this a first payment reverts with InsufficientAllowance, which reads
+ * like a signing bug but is only a missing allowance.
+ */
+export async function ensureRouterAllowance(amount: number): Promise<void> {
+    const session = getWalletSession();
+    if (!session) {
+        throw new Error('Unlock the wallet first.');
+    }
+
+    const allowance = await client.readContract({
+        address: TOKEN,
+        abi: erc20Abi,
+        functionName: 'allowance',
+        args: [session.address as Address, ROUTER],
+    });
+    if (allowance >= BigInt(amount)) {
+        return;
+    }
+
+    const data = encodeFunctionData({
+        abi: erc20Abi,
+        functionName: 'approve',
+        args: [ROUTER, 2n ** 255n],
+    });
+    const nonce = BigInt(Date.now());
+    const digest = await client.readContract({
+        address: session.address as Address,
+        abi: accountAbi,
+        functionName: 'executeDigest',
+        args: [TOKEN, 0n, data, nonce],
+    });
+    const signature = signDigest(
+        { publicKey: hexToBytes(session.publicKey), secretKey: hexToBytes(session.secretKey) },
+        digest,
+    );
+    await accountExecute({ target: TOKEN, value: '0', data, nonce: nonce.toString(), signature });
+}
+
+export async function sendTransfer(to: string, amount: number): Promise<{ txHash: string; id: number }> {
     const session = getWalletSession();
     if (!session) {
         throw new Error('Unlock the wallet first.');
@@ -307,7 +347,7 @@ export async function sendTransfer(to: string, amount: number): Promise<{ txHash
         digest,
     );
 
-    const { txHash } = await accountExecute({
+    const { txHash, id } = await accountExecute({
         target: TOKEN,
         value: '0',
         data,
@@ -315,7 +355,7 @@ export async function sendTransfer(to: string, amount: number): Promise<{ txHash
         signature,
     });
 
-    return { txHash };
+    return { txHash, id };
 }
 
 

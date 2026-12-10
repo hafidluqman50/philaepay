@@ -74,6 +74,18 @@ func (service *TransferService) Label(ctx context.Context, account string, trans
 		merchantID = *transfer.MerchantID
 	}
 
+	// A payment sent straight to a merchant's payout carries no merchant id, but
+	// the registry knows that address. Without this the bill would name no
+	// merchant and sit at category 0, which no agent session can ever pay.
+	if merchantID == 0 {
+		if resolved, defaultCategory, ok := service.merchantByPayout(ctx, payTo); ok {
+			merchantID = resolved
+			if category == 0 {
+				category = defaultCategory
+			}
+		}
+	}
+
 	// The registry names the payee and pins the payout the router will use. The
 	// address stays the fallback for a transfer with no merchant behind it.
 	name := billName(merchantID, payTo)
@@ -113,6 +125,31 @@ func (service *TransferService) Label(ctx context.Context, account string, trans
 	}
 
 	return transfer, nil
+}
+
+// merchantByPayout finds the registry merchant whose payout is this address.
+func (service *TransferService) merchantByPayout(ctx context.Context, payout string) (uint64, uint8, bool) {
+	if service.Chain == nil || payout == "" {
+		return 0, 0, false
+	}
+
+	count, err := service.Chain.MerchantCount(ctx)
+	if err != nil || count == 0 {
+		return 0, 0, false
+	}
+
+	merchants, err := service.Chain.Merchants(ctx, count)
+	if err != nil {
+		return 0, 0, false
+	}
+
+	for _, merchant := range merchants {
+		if strings.EqualFold(merchant.Payout, payout) {
+			return merchant.MerchantID, merchant.DefaultCategory, true
+		}
+	}
+
+	return 0, 0, false
 }
 
 // merchant reads the registry entry behind a payment's merchant id. Without a

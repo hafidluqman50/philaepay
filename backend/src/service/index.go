@@ -16,6 +16,8 @@ type Config struct {
 	Chain  external.Client
 	Agent  config.AgentConfig
 	Signer agentsvc.AgentSigner
+	// Token is the tUSD8 address whose Transfer logs the send path records.
+	Token string
 }
 
 type Registry struct {
@@ -68,7 +70,7 @@ func NewRegistry(cfg Config) *Registry {
 	}
 
 	return &Registry{
-		Account:       &customersvc.AccountService{Chain: cfg.Chain},
+		Account:       &customersvc.AccountService{Chain: cfg.Chain, Transfers: cfg.Repos.Transfers, Users: cfg.Repos.Users, Token: cfg.Token},
 		Activity:      &customersvc.ActivityService{Transfers: cfg.Repos.Transfers, Labels: cfg.Repos.Labels},
 		Statement:     &customersvc.StatementService{Transfers: cfg.Repos.Transfers},
 		Bills:         &customersvc.BillsService{Bills: cfg.Repos.Bills},
