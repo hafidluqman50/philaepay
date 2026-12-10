@@ -75,6 +75,16 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     }
     const body = await response.json();
     if (!response.ok) {
+        // An expired or unknown token is not a page error: the wallet exists on
+        // this device, so the only way forward is to unlock it again.
+        if (response.status === 401 && token) {
+            clearToken();
+            if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/app/unlock') && !window.location.pathname.startsWith('/onboarding')) {
+                const next = encodeURIComponent(window.location.pathname + window.location.search);
+                const locked = window.localStorage.getItem('philaepay.vault');
+                window.location.assign(locked ? `/app/unlock?next=${next}` : '/onboarding');
+            }
+        }
         throw new ApiError(body?.error?.message ?? 'Request failed', body?.error?.code ?? 'error', response.status);
     }
     return body as T;
