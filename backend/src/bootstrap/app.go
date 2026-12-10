@@ -2,11 +2,9 @@ package bootstrap
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"math/big"
 	"net/http"
-	"os"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/postgres"
@@ -33,18 +31,8 @@ func Run() {
 		panic(err)
 	}
 
-	if len(os.Args) > 1 && os.Args[1] == "migrate" {
-		if err := Migrate(database); err != nil {
-			panic(err)
-		}
-
-		fmt.Println("migrate complete")
-		return
-	}
-
-	if err := Migrate(database); err != nil {
-		panic(err)
-	}
+	// The schema is created by SQL run by hand; the server never alters it.
+	// A missing table therefore fails the query that needs it, loudly.
 
 	registry := repository.NewRegistry(database)
 
@@ -85,7 +73,7 @@ func Run() {
 	if cfg.IndexerEnabled {
 		worker := &indexer.Indexer{
 			Chain: chain, Users: registry.Users, Transfers: registry.Transfers,
-			State: registry.Indexer,
+			State:      registry.Indexer,
 			StartBlock: cfg.IndexerStartBlock, Chunk: cfg.IndexerChunk, MaxBackfill: cfg.IndexerMaxBackfill,
 			Interval: cfg.IndexerInterval,
 			ChainID:  big.NewInt(44005), Token: cfg.TUSD8Address,
