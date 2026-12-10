@@ -41,7 +41,7 @@ func Load() Config {
 	loadDotEnv()
 	return Config{
 		Port:                 env("PORT", "8080"),
-		DatabaseURL:          env("DATABASE_URL", "postgres://philaepay:philaepay@127.0.0.1:5433/philaepay?sslmode=disable"),
+		DatabaseURL:          requiredEnv("DATABASE_URL"),
 		FrontendOrigin:       env("FRONTEND_ORIGIN", "http://localhost:3000"),
 		RenewalWorkerEnabled: envBool("RENEWAL_WORKER_ENABLED", false),
 		RenewalInterval:      time.Duration(envUint("RENEWAL_INTERVAL_SECONDS", 60)) * time.Second,
@@ -94,6 +94,16 @@ func loadDotEnv() {
 			_ = os.Setenv(key, value)
 		}
 	}
+}
+
+// requiredEnv has no fallback on purpose: a missing database URL must stop the
+// process, not silently point it at some other database.
+func requiredEnv(key string) string {
+	value := os.Getenv(key)
+	if value == "" {
+		panic(key + " is not set. It is required; there is no fallback.")
+	}
+	return value
 }
 
 func env(key string, fallback string) string {
