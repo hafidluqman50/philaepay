@@ -48,8 +48,11 @@ type UserStore interface {
 	EnsureByAddress(ctx context.Context, address string) (model.User, error)
 }
 
+// ReceiptReader is the detector's receipt read surface. AgentData implements it
+// with the Receipts method it already had, and that read pages the transfers
+// table, so no adapter sits between the detector and the rows (0010 §3.5).
 type ReceiptReader interface {
-	ListByAccount(ctx context.Context, address string) ([]model.Receipt, error)
+	Receipts(ctx context.Context, address string) ([]model.Receipt, error)
 }
 
 type TransferReader interface {

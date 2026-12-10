@@ -13,6 +13,7 @@ func RegisterRoutes(rg *gin.RouterGroup, auth *repository.AuthRepository) {
 	protected.Use(middleware.RequireAccount(auth))
 
 	protected.GET("/session", agenthandler.Session)
+	protected.POST("/session/grant", agenthandler.GrantSession)
 	protected.POST("/session/revoke", agenthandler.Revoke)
 	protected.POST("/chat", agenthandler.Chat)
 	protected.POST("/chat/stream", agenthandler.ChatStream)

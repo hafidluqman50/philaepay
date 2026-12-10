@@ -1,4 +1,5 @@
 import type {
+    MerchantView,
     Account,
     AcceptSubscriptionInput,
     ActivityItem,
@@ -15,13 +16,18 @@ import type {
     PaymentGrant,
     Receipt,
     Session,
+    SessionGrantInput,
     Statement,
     SubscriptionCandidate,
     Payee,
 } from './types';
 import type { RelayPayment } from './chain';
 
-const API_BASE = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8080').replace(/\/$/, '');
+const API_BASE_ENV = process.env.NEXT_PUBLIC_API_URL;
+if (!API_BASE_ENV) {
+    throw new Error('NEXT_PUBLIC_API_URL is not set. It is required; there is no fallback.');
+}
+const API_BASE: string = API_BASE_ENV.replace(/\/$/, '');
 const API_URL = `${API_BASE}/api/v1`;
 const TOKEN_KEY = 'philaepay.token';
 
@@ -142,6 +148,12 @@ export async function setAutopay(billId: string, enabled: boolean): Promise<void
 
 export async function getSession(): Promise<Session> {
     return request('/agent/session');
+}
+
+/** The registry, for the grant sheet's allowlist. */
+export async function getMerchants(): Promise<MerchantView[]> {
+    const body = await request<{ merchants: MerchantView[] }>('/customer/merchants');
+    return body.merchants;
 }
 
 /** The owner's label on one transfer: recurring or one-time. */
@@ -319,6 +331,11 @@ export async function revokeAgentSession(input: {
     signature: string;
 }): Promise<{ txHash: string }> {
     return request('/agent/session/revoke', { method: 'POST', body: JSON.stringify(input) });
+}
+
+/** The owner-signed session grant, relayed by the server as setSessionBySig. */
+export async function grantAgentSession(input: SessionGrantInput): Promise<{ txHash: string }> {
+    return request('/agent/session/grant', { method: 'POST', body: JSON.stringify(input) });
 }
 
 export async function relayPayment(input: RelayPayment): Promise<Receipt> {

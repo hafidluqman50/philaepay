@@ -92,7 +92,7 @@ var _ agentcore.Detector = (*SubscriptionService)(nil)
 // Detect reads verified receipts for the account, finds recurrence, and attaches
 // the bill that already exists for the same merchant, if any.
 func (service *SubscriptionService) Detect(ctx context.Context, input DetectInput) ([]SubscriptionCandidate, error) {
-	receipts, err := service.Receipts.ListByAccount(ctx, input.Account)
+	receipts, err := service.Receipts.Receipts(ctx, input.Account)
 	if err != nil {
 		return nil, err
 	}
@@ -561,7 +561,7 @@ func (service *SubscriptionService) compute(ctx context.Context, account string,
 	cycle := parsed.Format("2006-01")
 	now := time.Now().UTC()
 
-	receipts, err := service.Receipts.ListByAccount(ctx, account)
+	receipts, err := service.Receipts.Receipts(ctx, account)
 	if err != nil {
 		return nil, err
 	}

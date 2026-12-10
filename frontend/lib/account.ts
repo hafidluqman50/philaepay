@@ -13,10 +13,21 @@ import {
     type DerivationSpec,
     type DerivedWallet,
 } from './derivation';
-import { TOKEN_ADDRESS, erc20Abi } from './chain';
+import { TOKEN, erc20Abi } from './chain';
 
-const RPC_URL = process.env.NEXT_PUBLIC_RPC_URL ?? 'https://rpc-test.qday.info';
-const FACTORY_ADDRESS = (process.env.NEXT_PUBLIC_FACTORY_ADDRESS ?? '0x734AcC20625451CA48b4D32ad08ff5aD2C85b049') as Address;
+const RPC_URL_ENV = process.env.NEXT_PUBLIC_RPC_URL;
+if (!RPC_URL_ENV) {
+    throw new Error('NEXT_PUBLIC_RPC_URL is not set. It is required; there is no fallback.');
+}
+const RPC_URL: string = RPC_URL_ENV as string;
+
+
+const FACTORY_ENV = process.env.NEXT_PUBLIC_FACTORY_ADDRESS;
+if (!FACTORY_ENV) {
+    throw new Error('NEXT_PUBLIC_FACTORY_ADDRESS is not set. It is required; there is no fallback.');
+}
+const FACTORY: Address = FACTORY_ENV as Address;
+
 
 const client = createPublicClient({ transport: http(RPC_URL) });
 
@@ -75,7 +86,7 @@ export function saltFromPhrase(phrase: string, mode: DerivationId = 'legacy'): H
 
 export async function accountAddress(pkHash: Hex, salt: Hex): Promise<Address> {
     return client.readContract({
-        address: FACTORY_ADDRESS,
+        address: FACTORY,
         abi: factoryAbi,
         functionName: 'accountAddress',
         args: [pkHash, salt],
@@ -141,7 +152,7 @@ export const DEFAULT_PROBE: ChainProbeSurface = {
     deployed: isDeployed,
     keyHash: readKeyHash,
     balance: async (address) =>
-        client.readContract({ address: TOKEN_ADDRESS, abi: erc20Abi, functionName: 'balanceOf', args: [address] }),
+        client.readContract({ address: TOKEN, abi: erc20Abi, functionName: 'balanceOf', args: [address] }),
     address: accountAddress,
 };
 
@@ -206,4 +217,4 @@ export function signPayment(key: MlDsaKey, digest: Hex): Hex {
     return signDigest(key, digest);
 }
 
-export { hexToBytes, bytesToHex, FACTORY_ADDRESS, RPC_URL };
+export { hexToBytes, bytesToHex, FACTORY, RPC_URL };

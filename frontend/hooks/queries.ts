@@ -1,9 +1,9 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { sendTransfer, signMerchantPayment, signSessionRevoke } from '@/lib/chain';
+import { sendTransfer, signMerchantPayment, signSessionGrant, signSessionRevoke } from '@/lib/chain';
 import { approvalMessage, hexToBytes, signApprovalPayload, signMessage } from '@/lib/mldsa';
-import { deployAccount as deployAccountApi, labelTransfer, revokeAgentSession, unlabelTransfer } from '@/lib/api';
+import { deployAccount as deployAccountApi, getMerchants, grantAgentSession, labelTransfer, revokeAgentSession, unlabelTransfer } from '@/lib/api';
 import type { QueryClient } from '@tanstack/react-query';
 import {
     acceptSubscription,
@@ -35,6 +35,7 @@ import type {
     Account,
     AgentChatInput,
     CreateGrantInput,
+    GrantLimits,
     OwnerApproval,
     Receipt,
 } from '@/lib/types';
@@ -284,6 +285,10 @@ export function useSendTransfer() {
     });
 }
 
+export function useMerchants() {
+    return useQuery({ queryKey: ['merchants'], queryFn: getMerchants });
+}
+
 export function useLabelTransfer() {
     const queryClient = useQueryClient();
     return useMutation({
@@ -311,6 +316,22 @@ export function useRevokeAgentSession() {
     const queryClient = useQueryClient();
     return useMutation({
         mutationFn: (key: string) => signSessionRevoke(key).then((signed) => revokeAgentSession(signed)),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: queryKeys.session });
+        },
+    });
+}
+
+/**
+ * The owner grants the agent a session: the device signs the grant the sheet
+ * showed, the server relays setSessionBySig. The session query is invalidated so
+ * the card stops saying "No session" without a reload (0010 §3.2).
+ */
+export function useGrantAgentSession() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: ({ limits, key }: { limits: GrantLimits; key: string }) =>
+            signSessionGrant(limits, key).then((signed) => grantAgentSession(signed)),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: queryKeys.session });
         },

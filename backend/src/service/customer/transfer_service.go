@@ -12,6 +12,7 @@ import (
 	apperror "philaepay/backend/src/app"
 	"philaepay/backend/src/model"
 	"philaepay/backend/src/repository"
+	"philaepay/backend/src/service/external"
 )
 
 const (
@@ -31,6 +32,9 @@ type LabelInput struct {
 type TransferService struct {
 	Transfers *repository.TransferRepository
 	Bills     *repository.BillRepository
+	// Chain is the merchant registry. A bill created from a payment carries the
+	// merchant's own name and the registry payout, never a raw address (0010 §3.4).
+	Chain external.Client
 }
 
 func (service *TransferService) Label(ctx context.Context, account string, transferID uint, input LabelInput) (model.Transfer, error) {
@@ -65,6 +69,23 @@ func (service *TransferService) Label(ctx context.Context, account string, trans
 		category = *transfer.Category
 	}
 
+	merchantID := uint64(0)
+	if transfer.MerchantID != nil {
+		merchantID = *transfer.MerchantID
+	}
+
+	// The registry names the payee and pins the payout the router will use. The
+	// address stays the fallback for a transfer with no merchant behind it.
+	name := billName(merchantID, payTo)
+	if merchantName, payout, ok := service.merchant(ctx, merchantID); ok {
+		if merchantName != "" {
+			name = merchantName
+		}
+		if payout != "" {
+			payTo = payout
+		}
+	}
+
 	existing, found, err := service.Bills.FindByPayment(ctx, account, transferID)
 	if err != nil {
 		return model.Transfer{}, err
@@ -72,11 +93,6 @@ func (service *TransferService) Label(ctx context.Context, account string, trans
 
 	if found {
 		return transfer, service.Bills.UpdateFromLabel(ctx, existing.ID, amount, payTo, nextDue, *interval, category)
-	}
-
-	merchantID := uint64(0)
-	if transfer.MerchantID != nil {
-		merchantID = *transfer.MerchantID
 	}
 
 	id, err := newBillID(merchantID)
@@ -87,16 +103,31 @@ func (service *TransferService) Label(ctx context.Context, account string, trans
 	bill := model.Bill{
 		ID: id, UserID: transfer.UserID, Account: account,
 		MerchantID: merchantID,
-		Name:       billName(merchantID, payTo),
+		Name:       name,
 		Amount:     amount, PayTo: payTo, NextDue: nextDue,
 		IntervalDays: *interval, Category: category, Status: "active",
-		PaymentID:    &transferID,
+		PaymentID: &transferID,
 	}
 	if err := service.Bills.Create(ctx, bill); err != nil {
 		return model.Transfer{}, err
 	}
 
 	return transfer, nil
+}
+
+// merchant reads the registry entry behind a payment's merchant id. Without a
+// merchant, or when the registry cannot be read, the caller keeps the address.
+func (service *TransferService) merchant(ctx context.Context, merchantID uint64) (name string, payout string, ok bool) {
+	if service.Chain == nil || merchantID == 0 {
+		return "", "", false
+	}
+
+	merchant, err := service.Chain.Merchant(ctx, merchantID)
+	if err != nil || !merchant.Active {
+		return "", "", false
+	}
+
+	return strings.TrimSpace(merchant.Name), merchant.Payout, true
 }
 
 func (service *TransferService) Unlabel(ctx context.Context, account string, transferID uint) error {

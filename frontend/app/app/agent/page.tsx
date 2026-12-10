@@ -12,9 +12,10 @@ import { Money } from '@/components/state/money';
 import { PageSkeleton } from '@/components/state/PageSkeleton';
 import { StaleBanner } from '@/components/state/StaleBanner';
 import { useAuthGuard } from '@/hooks/useAuth';
-import { useBills, useFindings, useRevokeAgentSession, useRunAnalyzer, useSession, useStatement } from '@/hooks/queries';
+import { useBills, useFindings, useGrantAgentSession, useMerchants, useRevokeAgentSession, useRunAnalyzer, useSession, useStatement } from '@/hooks/queries';
 import { usePageState } from '@/hooks/usePageState';
-import { currentMonth, relativeDays } from '@/lib/format';
+import { micros } from '@/components/pay/money';
+import { currentMonth, relativeDays, shortAddress } from '@/lib/format';
 import { isRealThread, loadThreads, pruneEmptyThreads, type ChatThread } from '@/lib/chatStore';
 import { getVaultMeta } from '@/lib/vault';
 import type { Bill } from '@/lib/types';
@@ -22,6 +23,12 @@ import type { Bill } from '@/lib/types';
 const MONTH = currentMonth();
 
 const shortDate = (value: string) => new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+
+/** A date input value `days` ahead, so the default expiry is 30 days (§6). */
+const dateAhead = (days: number): string => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+
+/** The chosen day, ended, in the shape the grant carries. */
+const endOfDay = (date: string): Date => new Date(`${date}T23:59:59Z`);
 
 const usedLine = (bill: Bill, days: number): { note: string; tone: string } => {
     const renews = `renews in ${days} ${days === 1 ? 'day' : 'days'}`;
@@ -49,6 +56,10 @@ export default function Agent() {
     const findings = useFindings(MONTH);
     const analyzer = useRunAnalyzer();
     const revoke = useRevokeAgentSession();
+    const grant = useGrantAgentSession();
+    // The allowlist is the same registry list the pay screen reads, so a merchant
+    // the agent may pay is one the owner can already pay (§6, D-1/D-3).
+    const merchants = useMerchants();
     // `agent` is empty when the analyzer has nothing to report: that is the row
     // the "Analyze this month" action would create (§3.4).
     const state = usePageState([session, bills, statement, findings], {
@@ -58,9 +69,17 @@ export default function Agent() {
     const [toast, setToast] = useState('');
     const [revokeOpen, setRevokeOpen] = useState(false);
     const [revokeError, setRevokeError] = useState('');
+    const [grantOpen, setGrantOpen] = useState(false);
+    const [grantError, setGrantError] = useState('');
+    const [grantTx, setGrantTx] = useState('');
+    const [perPaymentText, setPerPaymentText] = useState('');
+    const [dailyText, setDailyText] = useState('');
+    const [totalText, setTotalText] = useState('');
+    const [merchantIDs, setMerchantIDs] = useState<number[]>([]);
+    const [expiry, setExpiry] = useState(() => dateAhead(30));
 
     const revokeNow = async () => {
-        const key = session.data?.sessionKey ?? '';
+        const key = session.data?.agentKeyHash || session.data?.sessionKey || '';
         if (!key) {
             setRevokeError('There is no session key on this account to revoke.');
             return;
@@ -73,6 +92,56 @@ export default function Agent() {
         } catch (reason) {
             setRevokeError(reason instanceof Error ? reason.message : 'Could not revoke. Nothing changed.');
         }
+    };
+
+    const payeeItems = (merchants.data ?? []).map((merchant) => ({
+        merchantId: merchant.merchantId,
+        name: merchant.name,
+        to: merchant.payout,
+        category: merchant.category,
+    }));
+    const perPaymentCap = micros(perPaymentText);
+    const dailyCap = micros(dailyText);
+    const totalCap = micros(totalText);
+    // The mask the router checks per payment: the categories of the merchants the
+    // owner ticked, so the allowlist and the category bits cannot disagree.
+    const categoryMask = payeeItems
+        .filter((payee) => merchantIDs.includes(payee.merchantId))
+        .reduce((mask, payee) => mask | (1 << payee.category), 0);
+    const capsOrdered = perPaymentCap > 0 && perPaymentCap <= dailyCap && perPaymentCap <= totalCap;
+    const canGrant =
+        Boolean(session.data?.agentKeyHash || session.data?.sessionKey) &&
+        capsOrdered &&
+        dailyCap > 0 &&
+        totalCap > 0 &&
+        merchantIDs.length > 0 &&
+        categoryMask > 0 &&
+        endOfDay(expiry).getTime() > Date.now();
+
+    const grantNow = async () => {
+        setGrantError('');
+        try {
+            const result = await grant.mutateAsync({
+                limits: {
+                    perPaymentCap,
+                    dailyCap,
+                    totalCap,
+                    categoryMask,
+                    expiresAt: endOfDay(expiry).toISOString(),
+                    merchantIds: merchantIDs,
+                },
+                key: session.data?.agentKeyHash || session.data?.sessionKey || '',
+            });
+            setGrantTx(result.txHash);
+        } catch (reason) {
+            setGrantError(reason instanceof Error ? reason.message : 'Could not grant. Nothing changed.');
+        }
+    };
+
+    const toggleMerchant = (merchantID: number) => {
+        setMerchantIDs((current) =>
+            current.includes(merchantID) ? current.filter((id) => id !== merchantID) : [...current, merchantID],
+        );
     };
 
     useEffect(() => {
@@ -99,6 +168,149 @@ export default function Agent() {
             setToast(reason instanceof Error ? reason.message : 'Could not read this month.');
         }
     };
+
+    const revoked = session.data ? !session.data.active : false;
+    const cap = session.data?.totalCap ?? 0;
+    const spent = session.data?.spentTotal ?? 0;
+    const percent = cap > 0 ? Math.round((spent / cap) * 100) : 0;
+
+    const sessionCard = (
+        <div className="flex flex-col gap-8 rounded-card bg-surface px-16 py-14 text-[14px] leading-[16px]">
+            {session.data?.active ? (
+                <>
+                    <div className="flex items-center justify-between gap-12">
+                        <span className="text-muted">
+                            Agent may pay until {session.data ? new Date(session.data.expiresAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) : '—'}
+                        </span>
+                        <span><Money micros={spent} /> of <Money micros={cap} /></span>
+                    </div>
+                    <div className="h-[4px] rounded-pill bg-canvas">
+                        <div className="bar h-full rounded-pill bg-red" style={{ width: `${percent}%` }} />
+                    </div>
+                </>
+            ) : (
+                <div className="flex items-center justify-between gap-12">
+                    <span className="text-muted">No session</span>
+                    <button
+                        className="text-[13px] font-[600] text-red"
+                        onClick={() => {
+                            setGrantError('');
+                            setGrantTx('');
+                            setGrantOpen(true);
+                        }}
+                        type="button"
+                    >
+                        Allow the agent to pay
+                    </button>
+                </div>
+            )}
+        </div>
+    );
+
+    const grantSheet = (
+        <Sheet open={grantOpen} onClose={() => setGrantOpen(false)}>
+            <>
+                <div className="font-[600] text-[12px] uppercase tracking-[.6px] text-red-text">Agent session</div>
+                <div className="text-[18px] leading-[1.35]">Set what the agent may spend and which merchants it may pay.</div>
+                <div className="text-[13px] leading-[1.45] text-muted">
+                    You sign this on this device. The relayer only pays gas, so no session can exist without you.
+                </div>
+
+                {grantTx ? (
+                    <div className="flex flex-col gap-10 rounded-card bg-surface px-16 py-14 text-[13px] leading-[1.45]">
+                        <span className="ey">Granted on Aevum</span>
+                        <span className="mono break-words">{grantTx}</span>
+                        <Button onClick={() => { setGrantTx(''); setGrantOpen(false); }}>Done</Button>
+                    </div>
+                ) : (
+                    <>
+                        <div className="ey">Caps, tUSD8</div>
+                        <div className="flex flex-col gap-8">
+                            <label className="flex items-center justify-between gap-12 rounded-card bg-surface px-14 py-12 text-[13px] text-muted">
+                                Per payment
+                                <input
+                                    className="in w-[120px] text-right"
+                                    inputMode="decimal"
+                                    onChange={(event) => setPerPaymentText(event.target.value.replace(/[^\d.]/g, ''))}
+                                    placeholder="0"
+                                    value={perPaymentText}
+                                />
+                            </label>
+                            <label className="flex items-center justify-between gap-12 rounded-card bg-surface px-14 py-12 text-[13px] text-muted">
+                                Per day
+                                <input
+                                    className="in w-[120px] text-right"
+                                    inputMode="decimal"
+                                    onChange={(event) => setDailyText(event.target.value.replace(/[^\d.]/g, ''))}
+                                    placeholder="0"
+                                    value={dailyText}
+                                />
+                            </label>
+                            <label className="flex items-center justify-between gap-12 rounded-card bg-surface px-14 py-12 text-[13px] text-muted">
+                                In total
+                                <input
+                                    className="in w-[120px] text-right"
+                                    inputMode="decimal"
+                                    onChange={(event) => setTotalText(event.target.value.replace(/[^\d.]/g, ''))}
+                                    placeholder="0"
+                                    value={totalText}
+                                />
+                            </label>
+                        </div>
+
+                        <div className="ey">Merchants</div>
+                        <div className="flex flex-col">
+                            {payeeItems.length === 0 ? (
+                                <div className="text-[13px] text-muted">
+                                    {merchants.isPending
+                                        ? 'Reading the registry…'
+                                        : merchants.isError
+                                          ? 'The registry could not be read.'
+                                          : 'No registered merchant is known yet.'}
+                                </div>
+                            ) : (
+                                payeeItems.map((payee) => (
+                                    <label className="flex items-center justify-between gap-12 border-b border-hairline py-10 text-[14px]" key={payee.merchantId}>
+                                        <span className="flex min-w-0 items-center gap-10">
+                                            <input
+                                                checked={merchantIDs.includes(payee.merchantId)}
+                                                className="h-[18px] w-[18px] accent-red"
+                                                onChange={() => toggleMerchant(payee.merchantId)}
+                                                type="checkbox"
+                                            />
+                                            <span className="min-w-0">
+                                                <span className="block truncate font-[600] leading-[16px]">{payee.name}</span>
+                                                <span className="block text-[12px] text-muted">
+                                                    {shortAddress(payee.to)} · category {payee.category}
+                                                </span>
+                                            </span>
+                                        </span>
+                                    </label>
+                                ))
+                            )}
+                        </div>
+
+                        <label className="flex items-center justify-between gap-12 rounded-card bg-surface px-14 py-12 text-[13px] text-muted">
+                            Expires
+                            <input
+                                className="in w-[150px] text-right"
+                                min={dateAhead(0)}
+                                onChange={(event) => setExpiry(event.target.value)}
+                                type="date"
+                                value={expiry}
+                            />
+                        </label>
+
+                        {grantError ? <div className="text-[13px] leading-[1.45] text-red-text">{grantError}</div> : null}
+
+                        <Button disabled={!canGrant} loading={grant.isPending} onClick={() => void grantNow()}>
+                            {grant.isPending ? 'Signing and granting…' : 'Allow the agent to pay'}
+                        </Button>
+                    </>
+                )}
+            </>
+        </Sheet>
+    );
 
     const shell = (children: React.ReactNode) => (
         <Screen style={{ background: 'var(--pp-canvas-agent)' }}>{children}</Screen>
@@ -169,6 +381,7 @@ export default function Agent() {
                 <div className="flex flex-col gap-14 px-22 pt-24 leading-[1.17]">
                     {head(!(session.data?.active ?? false))}
                     {ask}
+                    {sessionCard}
                     {history}
                     <EmptyState
                         action={
@@ -181,14 +394,11 @@ export default function Agent() {
                         title="No findings yet"
                     />
                 </div>
+                {grantSheet}
             </>,
         );
     }
 
-    const revoked = session.data ? !session.data.active : false;
-    const cap = session.data?.totalCap ?? 0;
-    const spent = session.data?.spentTotal ?? 0;
-    const percent = cap > 0 ? Math.round((spent / cap) * 100) : 0;
     const subscriptions = (bills.data?.bills ?? []).filter((bill) => bill.status !== 'stopped');
     const net = statement.data?.net ?? null;
 
@@ -228,17 +438,8 @@ export default function Agent() {
                         })}
                     </div>
 
-                    <div className="flex flex-col gap-8 rounded-card bg-surface px-16 py-14 text-[14px] leading-[16px]">
-                        <div className="flex items-center justify-between gap-12">
-                            <span className="text-muted">
-                                Agent may pay until {session.data ? new Date(session.data.expiresAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) : '—'}
-                            </span>
-                            <span><Money micros={spent} /> of <Money micros={cap} /></span>
-                        </div>
-                        <div className="h-[4px] rounded-pill bg-canvas">
-                            <div className="bar h-full rounded-pill bg-red" style={{ width: `${percent}%` }} />
-                        </div>
-                    </div>
+                    {sessionCard}
+
 
                     {revoked ? (
                         <div className="pop rounded-card px-16 py-14 text-[14px] text-soft ring-1 ring-inset ring-outline">
@@ -249,6 +450,9 @@ export default function Agent() {
                     )}
                 </div>
             </div>
+
+            {grantSheet}
+
 
             <Sheet open={revokeOpen} onClose={() => setRevokeOpen(false)}>
                 <>

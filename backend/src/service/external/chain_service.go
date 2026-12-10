@@ -61,6 +61,8 @@ type Client interface {
 	Session(ctx context.Context, address string) (Session, error)
 	Relay(ctx context.Context, payment RelayPayment) (string, error)
 	Merchant(ctx context.Context, merchantID uint64) (Merchant, error)
+	MerchantCount(ctx context.Context) (uint64, error)
+	Merchants(ctx context.Context, limit uint64) ([]Merchant, error)
 	AccountKeyHash(ctx context.Context, account string) (common.Hash, error)
 	RevokeSession(ctx context.Context, account string, key string, nonce *big.Int, deadline uint64, signature []byte) (string, error)
 	TokenMeta(ctx context.Context) (string, uint8, error)
@@ -538,6 +540,7 @@ var (
 
 type Merchant struct {
 	MerchantID      uint64
+	Name            string
 	Payout          string
 	DefaultCategory uint8
 	CategoryMask    uint32
@@ -573,6 +576,101 @@ func (client *RPCClient) RevokeSession(ctx context.Context, account string, key 
 	}
 
 	return client.sendLegacy(ctx, common.HexToAddress(client.router), data, 300_000)
+}
+
+// SessionGrant is the session the owner signs and the router stores. The device
+// builds it, signs sessionGrantDigest for it, and the server only relays the
+// result: it holds no owner key and cannot produce this signature (0010 §3.2).
+type SessionGrant struct {
+	Account       common.Address
+	Key           [32]byte
+	AgentID       [32]byte
+	PerPaymentCap *big.Int
+	DailyCap      *big.Int
+	TotalCap      *big.Int
+	CategoryMask  uint32
+	ExpiresAt     uint64
+	Nonce         *big.Int
+	Deadline      uint64
+	MerchantIDs   []*big.Int
+}
+
+// sessionGrantCall is the tuple setSessionBySig takes. It carries the digest of
+// the merchant list, which the router recomputes over the array it is given, so
+// the signed allowlist and the stored allowlist are the same list.
+type sessionGrantCall struct {
+	Account         common.Address `abi:"account"`
+	Key             common.Hash    `abi:"key"`
+	AgentID         common.Hash    `abi:"agentId"`
+	PerPaymentCap   *big.Int       `abi:"perPaymentCap"`
+	DailyCap        *big.Int       `abi:"dailyCap"`
+	TotalCap        *big.Int       `abi:"totalCap"`
+	CategoryMask    uint32         `abi:"categoryMask"`
+	ExpiresAt       uint64         `abi:"expiresAt"`
+	Nonce           *big.Int       `abi:"nonce"`
+	Deadline        uint64         `abi:"deadline"`
+	MerchantIDsHash common.Hash    `abi:"merchantIdsHash"`
+}
+
+// SetSessionBySig submits setSessionBySig(grant, merchantIds, signature). The
+// relayer pays gas; the authorization is the owner's signature over the grant.
+func (client *RPCClient) SetSessionBySig(ctx context.Context, grant SessionGrant, signature []byte) (string, error) {
+	if client.rpcURL == "" || client.router == "" {
+		return "", ErrNotConfigured
+	}
+
+	data, err := client.packSessionGrant(grant, signature)
+	if err != nil {
+		return "", err
+	}
+
+	// The grant verifies the owner's ML-DSA signature inside the account, which
+	// costs about 9.6M gas on its own. A 1.5M budget makes the verifier run out of
+	// gas and the router reports InvalidSessionSignature; use the same budget the
+	// payment path uses.
+	return client.sendLegacy(ctx, common.HexToAddress(client.router), data, 12_000_000)
+}
+
+// packSessionGrant builds the setSessionBySig calldata. The router takes the
+// tuple, the allowlist as its own argument and the signature, and checks that the
+// tuple's merchantIdsHash is keccak256(abi.encode(merchantIds)), so the device
+// signs the same list the call carries.
+func (client *RPCClient) packSessionGrant(grant SessionGrant, signature []byte) ([]byte, error) {
+	if len(signature) == 0 {
+		return nil, fmt.Errorf("session: invalid signature")
+	}
+
+	merchantIDsHash, err := sessionMerchantIDsHash(grant.MerchantIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	return client.routerABI.Pack("setSessionBySig", sessionGrantCall{
+		Account:         grant.Account,
+		Key:             common.BytesToHash(grant.Key[:]),
+		AgentID:         common.BytesToHash(grant.AgentID[:]),
+		PerPaymentCap:   grant.PerPaymentCap,
+		DailyCap:        grant.DailyCap,
+		TotalCap:        grant.TotalCap,
+		CategoryMask:    grant.CategoryMask,
+		ExpiresAt:       grant.ExpiresAt,
+		Nonce:           grant.Nonce,
+		Deadline:        grant.Deadline,
+		MerchantIDsHash: merchantIDsHash,
+	}, grant.MerchantIDs, signature)
+}
+
+// sessionMerchantIDsHash is keccak256(abi.encode(merchantIds)), exactly the hash
+// the router recomputes before it stores the session.
+func sessionMerchantIDsHash(merchantIDs []*big.Int) (common.Hash, error) {
+	args := abi.Arguments{{Type: typeOf("uint256[]")}}
+
+	packed, err := args.Pack(merchantIDs)
+	if err != nil {
+		return common.Hash{}, err
+	}
+
+	return crypto.Keccak256Hash(packed), nil
 }
 
 // PaymentLog finds the token Transfer log inside a transaction's receipt and
@@ -733,6 +831,53 @@ func (client *RPCClient) DeployAccount(ctx context.Context, pkHash string, salt 
 	return client.sendLegacy(ctx, common.HexToAddress(client.factory), data, 600_000)
 }
 
+// MerchantCount reads the registry's running id, so a caller can enumerate it.
+func (client *RPCClient) MerchantCount(ctx context.Context) (uint64, error) {
+	if client.eth == nil || client.registry == "" {
+		return 0, ErrNotConfigured
+	}
+
+	data, err := client.registryABI.Pack("merchantCount")
+	if err != nil {
+		return 0, err
+	}
+
+	result, err := client.ethCall(ctx, client.registry, data)
+	if err != nil {
+		return 0, err
+	}
+
+	value, ok := new(big.Int).SetString(strings.TrimPrefix(result, "0x"), 16)
+	if !ok || !value.IsUint64() {
+		return 0, fmt.Errorf("chain: invalid merchantCount")
+	}
+
+	return value.Uint64(), nil
+}
+
+// Merchants enumerates the registry. The cap keeps a malformed count from
+// turning into an unbounded number of calls.
+func (client *RPCClient) Merchants(ctx context.Context, limit uint64) ([]Merchant, error) {
+	count, err := client.MerchantCount(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if limit > 0 && count > limit {
+		count = limit
+	}
+
+	merchants := make([]Merchant, 0, count)
+	for id := uint64(1); id <= count; id++ {
+		merchant, err := client.Merchant(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		merchants = append(merchants, merchant)
+	}
+
+	return merchants, nil
+}
+
 func (client *RPCClient) Merchant(ctx context.Context, merchantID uint64) (Merchant, error) {
 	if client.eth == nil || client.registry == "" || len(client.registryABI.Methods) == 0 {
 		return Merchant{}, ErrNotConfigured
@@ -757,6 +902,10 @@ func (client *RPCClient) Merchant(ctx context.Context, merchantID uint64) (Merch
 	if !ok {
 		return Merchant{}, fmt.Errorf("merchant: invalid payout")
 	}
+	name, ok := values[3].(string)
+	if !ok {
+		return Merchant{}, fmt.Errorf("merchant: invalid name")
+	}
 	defaultCategory, ok := values[4].(uint8)
 	if !ok {
 		return Merchant{}, fmt.Errorf("merchant: invalid category")
@@ -770,7 +919,7 @@ func (client *RPCClient) Merchant(ctx context.Context, merchantID uint64) (Merch
 		return Merchant{}, fmt.Errorf("merchant: invalid active flag")
 	}
 	return Merchant{
-		MerchantID: merchantID, Payout: payout.Hex(),
+		MerchantID: merchantID, Name: name, Payout: payout.Hex(),
 		DefaultCategory: defaultCategory, CategoryMask: mask, Active: active,
 	}, nil
 }

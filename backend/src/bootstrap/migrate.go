@@ -10,7 +10,6 @@ func Migrate(db *gorm.DB) error {
 	if err := db.AutoMigrate(
 		&model.User{},
 		&model.Transfer{},
-		&model.Receipt{},
 		&model.AddressLabel{},
 		&model.Bill{},
 		&model.Decision{},
@@ -76,6 +75,11 @@ func Migrate(db *gorm.DB) error {
 		return err
 	}
 	if err := db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS bills_payment ON bills (payment_id) WHERE payment_id IS NOT NULL").Error; err != nil {
+		return err
+	}
+
+	// 0009: receipts is folded into transfers. The table is gone, not just unused.
+	if err := db.Exec("DROP TABLE IF EXISTS receipts").Error; err != nil {
 		return err
 	}
 

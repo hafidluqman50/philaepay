@@ -28,6 +28,19 @@ func (repository *BillRepository) ListByAccount(ctx context.Context, address str
 	return bills, err
 }
 
+// ListDue selects the bills the renewal worker owns: live bills created from a
+// payment, due on or before `before`. next_due advances inside PayBill, so a
+// paid bill leaves this selection on the next tick (0010 §3.3).
+func (repository *BillRepository) ListDue(ctx context.Context, before time.Time, limit int) ([]model.Bill, error) {
+	var bills []model.Bill
+	err := repository.DB.WithContext(ctx).
+		Where("status = ? AND payment_id IS NOT NULL AND next_due <= ?", "active", before.UTC()).
+		Order("next_due asc").
+		Limit(limit).
+		Find(&bills).Error
+	return bills, err
+}
+
 func (repository *BillRepository) Find(ctx context.Context, id string) (model.Bill, bool, error) {
 	var bill model.Bill
 	err := repository.DB.WithContext(ctx).Where("id = ?", id).First(&bill).Error

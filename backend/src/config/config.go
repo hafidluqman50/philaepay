@@ -8,16 +8,15 @@ import (
 )
 
 type AgentConfig struct {
-	Enabled         bool
-	RequireApproval bool
-	BaseURL         string
-	APIKey          string
-	Model           string
-	Timeout         time.Duration
-	MaxIterations   int
-	HistoryTurns    int
-	SignerSeed      string
-	SignerKeyHash   string
+	Enabled       bool
+	BaseURL       string
+	APIKey        string
+	Model         string
+	Timeout       time.Duration
+	MaxIterations int
+	HistoryTurns  int
+	SignerSeed    string
+	SignerKeyHash string
 }
 
 type Config struct {
@@ -25,7 +24,8 @@ type Config struct {
 	DatabaseURL          string
 	FrontendOrigin       string
 	RenewalWorkerEnabled bool
-	SessionKey           string
+	RenewalInterval      time.Duration
+	RenewalWindowDays    int
 	RPCURL               string
 	TUSD8Address         string
 	RouterAddress        string
@@ -44,7 +44,8 @@ func Load() Config {
 		DatabaseURL:          env("DATABASE_URL", "postgres://philaepay:philaepay@127.0.0.1:5433/philaepay?sslmode=disable"),
 		FrontendOrigin:       env("FRONTEND_ORIGIN", "http://localhost:3000"),
 		RenewalWorkerEnabled: envBool("RENEWAL_WORKER_ENABLED", false),
-		SessionKey:           env("SESSION_KEY", ""),
+		RenewalInterval:      time.Duration(envUint("RENEWAL_INTERVAL_SECONDS", 60)) * time.Second,
+		RenewalWindowDays:    int(envUint("RENEWAL_WINDOW_DAYS", 3)),
 		RPCURL:               env("RPC_URL", "https://rpc-test.qday.info"),
 		TUSD8Address:         env("TUSD8_ADDRESS", "0x456569838f1d43009A91ebA4263147Afd7233483"),
 		RouterAddress:        env("ROUTER_ADDRESS", ""),
@@ -54,16 +55,15 @@ func Load() Config {
 		IndexerMaxBackfill:   envUint("INDEXER_MAX_BACKFILL", 0),
 		IndexerInterval:      time.Duration(envUint("INDEXER_POLL_SECONDS", 5)) * time.Second,
 		Agent: AgentConfig{
-			Enabled:         envBool("AGENT_ENABLED", true),
-			RequireApproval: envBool("AGENT_REQUIRE_APPROVAL", true),
-			BaseURL:         env("OPENAI_BASE_URL", "https://api.commandcode.ai/provider/v1"),
-			APIKey:          env("OPENAI_API_KEY", ""),
-			Model:           env("OPENAI_MODEL", "deepseek/deepseek-v4.1-flash"),
-			Timeout:         time.Duration(envUint("AGENT_MODEL_TIMEOUT_SECONDS", 90)) * time.Second,
-			MaxIterations:   int(envUint("AGENT_MAX_ITERATIONS", 8)),
-			HistoryTurns:    int(envUint("AGENT_HISTORY_TURNS", 8)),
-			SignerSeed:      env("AGENT_MLDSA_SEED", ""),
-			SignerKeyHash:   env("AGENT_PK_HASH", ""),
+			Enabled:       envBool("AGENT_ENABLED", true),
+			BaseURL:       env("OPENAI_BASE_URL", "https://api.commandcode.ai/provider/v1"),
+			APIKey:        env("OPENAI_API_KEY", ""),
+			Model:         env("OPENAI_MODEL", "deepseek/deepseek-v4.1-flash"),
+			Timeout:       time.Duration(envUint("AGENT_MODEL_TIMEOUT_SECONDS", 90)) * time.Second,
+			MaxIterations: int(envUint("AGENT_MAX_ITERATIONS", 8)),
+			HistoryTurns:  int(envUint("AGENT_HISTORY_TURNS", 8)),
+			SignerSeed:    env("AGENT_MLDSA_SEED", ""),
+			SignerKeyHash: env("AGENT_PK_HASH", ""),
 		},
 	}
 }

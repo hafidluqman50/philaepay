@@ -1,11 +1,28 @@
-import { createPublicClient, encodeFunctionData, http, keccak256, toBytes, type Address, type Hex } from 'viem';
+import { createPublicClient, encodeAbiParameters, encodeFunctionData, http, keccak256, toBytes, type Address, type Hex } from 'viem';
 import { getWalletSession } from './wallet';
 import { hexToBytes, signDigest } from './mldsa';
 import { accountExecute } from './api';
+import type { GrantLimits, SessionGrantInput } from './types';
 
-const ROUTER_ADDRESS = (process.env.NEXT_PUBLIC_ROUTER_ADDRESS ?? '0xf8db2c7da10482612ebb3f1938a802d3b1e642f8') as Address;
-const TOKEN_ADDRESS = (process.env.NEXT_PUBLIC_TUSD8_ADDRESS ?? '0x456569838f1d43009A91ebA4263147Afd7233483') as Address;
-const RPC_URL = process.env.NEXT_PUBLIC_RPC_URL ?? 'https://rpc-test.qday.info';
+const ROUTER_ENV = process.env.NEXT_PUBLIC_ROUTER_ADDRESS;
+if (!ROUTER_ENV) {
+    throw new Error('NEXT_PUBLIC_ROUTER_ADDRESS is not set. It is required; there is no fallback.');
+}
+const ROUTER: Address = ROUTER_ENV as Address;
+
+const TOKEN_ENV = process.env.NEXT_PUBLIC_TUSD8_ADDRESS;
+if (!TOKEN_ENV) {
+    throw new Error('NEXT_PUBLIC_TUSD8_ADDRESS is not set. It is required; there is no fallback.');
+}
+const TOKEN: Address = TOKEN_ENV as Address;
+
+const RPC_URL_ENV = process.env.NEXT_PUBLIC_RPC_URL;
+if (!RPC_URL_ENV) {
+    throw new Error('NEXT_PUBLIC_RPC_URL is not set. It is required; there is no fallback.');
+}
+const RPC_URL: string = RPC_URL_ENV as string;
+
+
 
 const client = createPublicClient({ transport: http(RPC_URL) });
 
@@ -64,6 +81,20 @@ const erc20Abi = [
     },
 ] as const;
 
+const SESSION_GRANT_COMPONENTS = [
+    { name: 'account', type: 'address' },
+    { name: 'key', type: 'bytes32' },
+    { name: 'agentId', type: 'bytes32' },
+    { name: 'perPaymentCap', type: 'uint128' },
+    { name: 'dailyCap', type: 'uint128' },
+    { name: 'totalCap', type: 'uint128' },
+    { name: 'categoryMask', type: 'uint32' },
+    { name: 'expiresAt', type: 'uint64' },
+    { name: 'nonce', type: 'uint256' },
+    { name: 'deadline', type: 'uint64' },
+    { name: 'merchantIdsHash', type: 'bytes32' },
+] as const;
+
 const accountAbi = [
     {
         type: 'function',
@@ -110,6 +141,13 @@ const routerAbi = [
                 ],
             },
         ],
+        outputs: [{ name: '', type: 'bytes32' }],
+    },
+    {
+        type: 'function',
+        name: 'sessionGrantDigest',
+        stateMutability: 'view',
+        inputs: [{ name: 'grant', type: 'tuple', components: SESSION_GRANT_COMPONENTS }],
         outputs: [{ name: '', type: 'bytes32' }],
     },
 ] as const;
@@ -166,7 +204,7 @@ export async function signMerchantPayment(payment: MerchantPayment): Promise<Rel
     // The digest comes from the contract itself, so the client never re-implements
     // the type hashes and cannot drift from what the router verifies.
     const receiptDigest = await client.readContract({
-        address: ROUTER_ADDRESS,
+        address: ROUTER,
         abi: routerAbi,
         functionName: 'receiptDigestFor',
         args: [draft],
@@ -174,7 +212,7 @@ export async function signMerchantPayment(payment: MerchantPayment): Promise<Rel
 
     const paymentWithDigest = { ...draft, receiptDigest } as const;
     const digest = await client.readContract({
-        address: ROUTER_ADDRESS,
+        address: ROUTER,
         abi: routerAbi,
         functionName: 'payDigest',
         args: [paymentWithDigest],
@@ -206,10 +244,10 @@ async function ensureAllowance(
     amount: bigint,
 ): Promise<void> {
     const current = await client.readContract({
-        address: TOKEN_ADDRESS,
+        address: TOKEN,
         abi: erc20Abi,
         functionName: 'allowance',
-        args: [session.address as Address, ROUTER_ADDRESS],
+        args: [session.address as Address, ROUTER],
     });
 
     if (current >= amount) {
@@ -219,14 +257,14 @@ async function ensureAllowance(
     const data = encodeFunctionData({
         abi: erc20Abi,
         functionName: 'approve',
-        args: [ROUTER_ADDRESS, amount],
+        args: [ROUTER, amount],
     });
     const nonce = BigInt(Date.now());
     const digest = await client.readContract({
         address: session.address as Address,
         abi: accountAbi,
         functionName: 'executeDigest',
-        args: [TOKEN_ADDRESS, 0n, data, nonce],
+        args: [TOKEN, 0n, data, nonce],
     });
     const signature = signDigest(
         { publicKey: hexToBytes(session.publicKey), secretKey: hexToBytes(session.secretKey) },
@@ -234,7 +272,7 @@ async function ensureAllowance(
     );
 
     await accountExecute({
-        target: TOKEN_ADDRESS,
+        target: TOKEN,
         value: '0',
         data,
         nonce: nonce.toString(),
@@ -262,7 +300,7 @@ export async function sendTransfer(to: string, amount: number): Promise<{ txHash
         address: session.address as Address,
         abi: accountAbi,
         functionName: 'executeDigest',
-        args: [TOKEN_ADDRESS, 0n, data, nonce],
+        args: [TOKEN, 0n, data, nonce],
     });
     const signature = signDigest(
         { publicKey: hexToBytes(session.publicKey), secretKey: hexToBytes(session.secretKey) },
@@ -270,7 +308,7 @@ export async function sendTransfer(to: string, amount: number): Promise<{ txHash
     );
 
     const { txHash } = await accountExecute({
-        target: TOKEN_ADDRESS,
+        target: TOKEN,
         value: '0',
         data,
         nonce: nonce.toString(),
@@ -296,7 +334,7 @@ export async function signSessionRevoke(key: string): Promise<{ key: string; non
     const deadline = Math.floor(Date.now() / 1000) + 600;
 
     const digest = await client.readContract({
-        address: ROUTER_ADDRESS,
+        address: ROUTER,
         abi: routerAbi,
         functionName: 'sessionRevokeDigest',
         args: [{ account: session.address as Address, key: key as `0x${string}`, nonce, deadline: BigInt(deadline) }],
@@ -310,4 +348,66 @@ export async function signSessionRevoke(key: string): Promise<{ key: string; non
     return { key, nonce: nonce.toString(), deadline, signature };
 }
 
-export { ROUTER_ADDRESS, TOKEN_ADDRESS, erc20Abi };
+/**
+ * The grant digest and its signature, produced like the revoke: the router
+ * supplies the digest, the device signs it with the owner's ML-DSA key, and the
+ * server only relays `setSessionBySig` (0010 §3.2). The caps, the merchant
+ * allowlist and the expiry the owner sees are the ones inside the signature.
+ */
+export async function signSessionGrant(limits: GrantLimits, agentKeyHash: string): Promise<SessionGrantInput> {
+    const session = getWalletSession();
+    if (!session) {
+        throw new Error('Unlock the wallet first: granting needs your signature on this device.');
+    }
+
+    const nonce = BigInt(Date.now());
+    const deadline = Math.floor(Date.now() / 1000) + 600;
+    const expiresAt = Math.floor(new Date(limits.expiresAt).getTime() / 1000);
+    const merchantIds = limits.merchantIds.map((id) => BigInt(id));
+
+    // The router hashes the merchant array itself, so the device sends the same
+    // hash it signs.
+    const merchantIdsHash = keccak256(encodeAbiParameters([{ type: 'uint256[]' }], [merchantIds]));
+
+    const grant = {
+        account: session.address as Address,
+        key: agentKeyHash as Hex,
+        agentId: agentKeyHash as Hex,
+        perPaymentCap: BigInt(limits.perPaymentCap),
+        dailyCap: BigInt(limits.dailyCap),
+        totalCap: BigInt(limits.totalCap),
+        categoryMask: limits.categoryMask,
+        expiresAt: BigInt(expiresAt),
+        nonce,
+        deadline: BigInt(deadline),
+        merchantIdsHash,
+    } as const;
+
+    const digest = await client.readContract({
+        address: ROUTER,
+        abi: routerAbi,
+        functionName: 'sessionGrantDigest',
+        args: [grant],
+    });
+
+    const signature = signDigest(
+        { publicKey: hexToBytes(session.publicKey), secretKey: hexToBytes(session.secretKey) },
+        digest,
+    );
+
+    return {
+        key: agentKeyHash,
+        agentId: agentKeyHash,
+        perPaymentCap: limits.perPaymentCap,
+        dailyCap: limits.dailyCap,
+        totalCap: limits.totalCap,
+        categoryMask: limits.categoryMask,
+        expiresAt,
+        nonce: nonce.toString(),
+        deadline,
+        merchantIds: limits.merchantIds,
+        signature,
+    };
+}
+
+export { ROUTER, TOKEN, erc20Abi };

@@ -22,6 +22,7 @@ import (
 	"philaepay/backend/src/service"
 	agentsvc "philaepay/backend/src/service/agent"
 	"philaepay/backend/src/service/external"
+	"philaepay/backend/src/service/renewal"
 )
 
 func Run() {
@@ -47,8 +48,10 @@ func Run() {
 
 	registry := repository.NewRegistry(database)
 
-	chain := external.NewClient(cfg.RPCURL, cfg.RouterAddress, cfg.TUSD8Address, cfg.SessionKey)
-
+	// The signer is the authority for the session key: the chain client reads
+	// sessions(account, Signer.KeyHash()), so it cannot be constructed with a key
+	// the agent has no way to sign for (0010 §3.1). An unconfigured signer yields
+	// an empty key, which leaves the client unconfigured and CanPay false.
 	signer, err := agentsvc.NewAgentSigner(cfg.Agent.SignerSeed, cfg.Agent.SignerKeyHash)
 	if err != nil {
 		panic(err)
@@ -58,9 +61,20 @@ func Run() {
 		log.Print("agent: signing key not configured, executor disabled")
 	}
 
+	sessionKey, err := signer.KeyHash(context.Background())
+	if err != nil {
+		sessionKey = ""
+	}
+
+	chain := external.NewClient(cfg.RPCURL, cfg.RouterAddress, cfg.TUSD8Address, sessionKey)
+
 	serviceRegistry := service.NewRegistry(service.Config{Repos: registry, Chain: chain, Agent: cfg.Agent, Signer: signer})
 
 	data := &agentsvc.AgentData{TransferRepo: registry.Transfers, BillRepo: registry.Bills, Chain: chain}
+
+	// One receipt read surface: the detector reads through AgentData, which pages
+	// the transfers table, so there is no adapter and no second cap (0010 §3.5).
+	serviceRegistry.Subscription.Receipts = data
 
 	if cfg.Agent.Enabled {
 		if err := serviceRegistry.BuildAgent(context.Background(), cfg.Agent, serviceRegistry.AgentDeps(data)); err != nil {
@@ -75,6 +89,17 @@ func Run() {
 			StartBlock: cfg.IndexerStartBlock, Chunk: cfg.IndexerChunk, MaxBackfill: cfg.IndexerMaxBackfill,
 			Interval: cfg.IndexerInterval,
 			ChainID:  big.NewInt(44005), Token: cfg.TUSD8Address,
+		}
+		go worker.Run(context.Background())
+	}
+
+	// The renewal worker pays a bill when it comes due. It goes through the same
+	// PayBill as the UI, so only a live payment grant can authorize a payment, and
+	// it never calls the model (0010 §3.3).
+	if cfg.RenewalWorkerEnabled {
+		worker := &renewal.RenewalService{
+			Bills: registry.Bills, Executor: serviceRegistry.Executor,
+			Interval: cfg.RenewalInterval, Window: cfg.RenewalWindowDays,
 		}
 		go worker.Run(context.Background())
 	}

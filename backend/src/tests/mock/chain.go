@@ -99,6 +99,14 @@ func (chain *Chain) TokenMeta(ctx context.Context) (string, uint8, error) {
 	return "tUSD8", 6, nil
 }
 
+func (chain *Chain) MerchantCount(ctx context.Context) (uint64, error) {
+	return 0, nil
+}
+
+func (chain *Chain) Merchants(ctx context.Context, limit uint64) ([]external.Merchant, error) {
+	return nil, nil
+}
+
 func (chain *Chain) PaymentLog(ctx context.Context, txHash string, to string, amount uint64) (string, uint, uint64, time.Time, error) {
 	return "0x00000000000000000000000000000000000000aa", 0, 1, time.Now().UTC(), nil
 }

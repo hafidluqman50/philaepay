@@ -24,6 +24,7 @@ type Registry struct {
 	Statement     *customersvc.StatementService
 	Bills         *customersvc.BillsService
 	Transfer      *customersvc.TransferService
+	Merchant      *customersvc.MerchantService
 	Checkout      *customersvc.CheckoutService
 	Payee         *customersvc.PayeeService
 	Receipt       *customersvc.ReceiptService
@@ -37,6 +38,12 @@ type Registry struct {
 }
 
 func NewRegistry(cfg Config) *Registry {
+	agentKeyHash := ""
+	if cfg.Signer != nil {
+		if hash, err := cfg.Signer.KeyHash(context.Background()); err == nil {
+			agentKeyHash = hash
+		}
+	}
 	subscription := &agentsvc.SubscriptionService{
 		Users: cfg.Repos.Users, Bills: cfg.Repos.Bills,
 		Transfers: cfg.Repos.Transfers, Decisions: cfg.Repos.Decisions, Labels: cfg.Repos.Labels, Chain: cfg.Chain,
@@ -65,13 +72,14 @@ func NewRegistry(cfg Config) *Registry {
 		Activity:      &customersvc.ActivityService{Transfers: cfg.Repos.Transfers, Labels: cfg.Repos.Labels},
 		Statement:     &customersvc.StatementService{Transfers: cfg.Repos.Transfers},
 		Bills:         &customersvc.BillsService{Bills: cfg.Repos.Bills},
-		Transfer:      &customersvc.TransferService{Transfers: cfg.Repos.Transfers, Bills: cfg.Repos.Bills},
+		Transfer:      &customersvc.TransferService{Transfers: cfg.Repos.Transfers, Bills: cfg.Repos.Bills, Chain: cfg.Chain},
+		Merchant:      &customersvc.MerchantService{Chain: cfg.Chain},
 		Checkout:      checkout,
 		Payee:         &customersvc.PayeeService{Bills: cfg.Repos.Bills, Chain: cfg.Chain},
 		Receipt:       &customersvc.ReceiptService{Transfers: cfg.Repos.Transfers},
 		AccountDeploy: &publicsvc.AccountService{Chain: cfg.Chain, Explorer: external.NewExplorer(), Accounts: cfg.Repos.Account},
 		Auth:          auth,
-		Session:       &agentsvc.SessionService{Chain: cfg.Chain},
+		Session:       &agentsvc.SessionService{Chain: cfg.Chain, AgentKeyHash: agentKeyHash},
 		Subscription:  subscription,
 		Decision:      &agentsvc.DecisionService{Users: cfg.Repos.Users, Decisions: cfg.Repos.Decisions, Bills: cfg.Repos.Bills},
 		Executor:      executor,

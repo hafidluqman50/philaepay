@@ -149,7 +149,7 @@ type fakeReceipts struct {
 	rows []model.Receipt
 }
 
-func (store *fakeReceipts) ListByAccount(ctx context.Context, address string) ([]model.Receipt, error) {
+func (store *fakeReceipts) Receipts(ctx context.Context, address string) ([]model.Receipt, error) {
 	return store.rows, nil
 }
 

@@ -312,10 +312,21 @@ type fakeChain struct {
 	last       external.RelayPayment
 	dailySpend uint64
 	revoked    []string
+	granted            []external.SessionGrant
+	lastGrant          external.SessionGrant
+	lastGrantSignature []byte
 }
 
 func (chain *fakeChain) TokenMeta(ctx context.Context) (string, uint8, error) {
 	return "tUSD8", 6, nil
+}
+
+func (chain *fakeChain) MerchantCount(ctx context.Context) (uint64, error) {
+	return 0, nil
+}
+
+func (chain *fakeChain) Merchants(ctx context.Context, limit uint64) ([]external.Merchant, error) {
+	return nil, nil
 }
 
 func (chain *fakeChain) PaymentLog(ctx context.Context, txHash string, to string, amount uint64) (string, uint, uint64, time.Time, error) {
@@ -325,6 +336,14 @@ func (chain *fakeChain) PaymentLog(ctx context.Context, txHash string, to string
 func (chain *fakeChain) RevokeSession(ctx context.Context, account string, key string, nonce *big.Int, deadline uint64, signature []byte) (string, error) {
 	chain.revoked = append(chain.revoked, key)
 	return "0xfake-revoke", nil
+}
+
+func (chain *fakeChain) SetSessionBySig(ctx context.Context, grant external.SessionGrant, signature []byte) (string, error) {
+	chain.granted = append(chain.granted, grant)
+	chain.lastGrant = grant
+	chain.lastGrantSignature = signature
+
+	return "0xfake-grant", nil
 }
 
 func (chain *fakeChain) Balance(ctx context.Context, address string) (uint64, error) { return 420_000, nil }

@@ -44,6 +44,7 @@ export type BillsResponse = {
 };
 
 export type Session = {
+    agentKeyHash: string;
     active: boolean;
     perPaymentCap: number;
     dailyCap: number;
@@ -191,3 +192,39 @@ export type PaymentGrant = {
 };
 
 export type CreateGrantInput = { billId: string; cap: number; expiresAt: string; approval: OwnerApproval };
+
+/** The caps the owner types in the grant sheet, in tUSD8 micros (0010 §6). */
+export type GrantLimits = {
+    perPaymentCap: number;
+    dailyCap: number;
+    totalCap: number;
+    categoryMask: number;
+    expiresAt: string;
+    merchantIds: number[];
+};
+
+/**
+ * The grant `setSessionBySig` takes, after the device signed it. Every field is
+ * part of the signed digest, so the server relays exactly what was shown.
+ */
+export type SessionGrantInput = {
+    key: string;
+    agentId: string;
+    perPaymentCap: number;
+    dailyCap: number;
+    totalCap: number;
+    categoryMask: number;
+    expiresAt: number;
+    nonce: string;
+    deadline: number;
+    merchantIds: number[];
+    signature: string;
+};
+
+export type MerchantView = {
+    merchantId: number;
+    name: string;
+    payout: string;
+    category: number;
+    active: boolean;
+};

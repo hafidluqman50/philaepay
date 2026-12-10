@@ -8,6 +8,7 @@ import (
 
 var (
 	transferService  *customersvc.TransferService
+	merchantService  *customersvc.MerchantService
 	accountService   *customersvc.AccountService
 	activityService  *customersvc.ActivityService
 	statementService *customersvc.StatementService
@@ -24,6 +25,7 @@ func Configure(services *service.Registry) {
 	statementService = services.Statement
 	billsService = services.Bills
 	transferService = services.Transfer
+	merchantService = services.Merchant
 	checkoutService = services.Checkout
 	payeeService = services.Payee
 	receiptService = services.Receipt

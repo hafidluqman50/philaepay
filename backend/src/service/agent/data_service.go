@@ -2,12 +2,21 @@ package agent
 
 import (
 	"context"
+	"log"
 	"time"
 
 	agentcore "philaepay/backend/src/app/core/agent"
 	"philaepay/backend/src/model"
 	"philaepay/backend/src/repository"
 	"philaepay/backend/src/service/external"
+)
+
+// The receipt read is paged so a silent cut cannot hide history. receiptsPageSize
+// is one query; receiptsCeiling is the most rows a single read will walk, named
+// so the limit is visible and logged when it is hit.
+const (
+	receiptsPageSize = 500
+	receiptsCeiling  = 5000
 )
 
 // AgentData is the analyzer's and supervisor's read surface over real rows. It
@@ -35,9 +44,21 @@ func (data *AgentData) Transfers(ctx context.Context, account string, from time.
 }
 
 // Receipts are the account's transfers that carry a router attestation. There is
-// no second table to read (0009 §3.0).
+// no second table to read (0009 §3.0). The read pages on the chain position, so
+// an account with more rows than one page loses no history; only the ceiling
+// stops it, and reaching it is logged once (0010 §3.5).
 func (data *AgentData) Receipts(ctx context.Context, account string) ([]model.Receipt, error) {
-	transfers, err := data.TransferRepo.ListReceipts(ctx, account, 500)
+	pager := ReceiptPager{
+		PageSize: receiptsPageSize,
+		Ceiling:  receiptsCeiling,
+		OnCeiling: func() {
+			log.Printf("agent: receipts for %s stopped at the %d-row ceiling, older history is not read", account, receiptsCeiling)
+		},
+	}
+
+	transfers, err := pager.Collect(ctx, func(afterBlock uint64, afterLog uint, limit int) ([]model.Transfer, error) {
+		return data.TransferRepo.ListReceiptsAfter(ctx, account, afterBlock, afterLog, limit)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -48,6 +69,59 @@ func (data *AgentData) Receipts(ctx context.Context, account string) ([]model.Re
 	}
 
 	return receipts, nil
+}
+
+// TransferPageFetcher returns one page of transfers after a chain position.
+type TransferPageFetcher func(afterBlock uint64, afterLog uint, limit int) ([]model.Transfer, error)
+
+// ReceiptPager pages until a page comes back short or the ceiling is hit. The
+// fetcher is a parameter so the loop itself is testable without a database.
+type ReceiptPager struct {
+	PageSize  int
+	Ceiling   int
+	OnCeiling func()
+}
+
+func (pager ReceiptPager) Collect(ctx context.Context, fetch TransferPageFetcher) ([]model.Transfer, error) {
+	pageSize := pager.PageSize
+	if pageSize <= 0 {
+		pageSize = receiptsPageSize
+	}
+	ceiling := pager.Ceiling
+	if ceiling <= 0 {
+		ceiling = receiptsCeiling
+	}
+
+	collected := make([]model.Transfer, 0, pageSize)
+	var afterBlock uint64
+	var afterLog uint
+
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
+		page, err := fetch(afterBlock, afterLog, pageSize)
+		if err != nil {
+			return nil, err
+		}
+
+		collected = append(collected, page...)
+
+		if len(page) < pageSize {
+			return collected, nil
+		}
+
+		last := page[len(page)-1]
+		afterBlock, afterLog = last.BlockNumber, last.LogIndex
+
+		if len(collected) >= ceiling {
+			if pager.OnCeiling != nil {
+				pager.OnCeiling()
+			}
+			return collected, nil
+		}
+	}
 }
 
 func (data *AgentData) Bills(ctx context.Context, account string) ([]model.Bill, error) {

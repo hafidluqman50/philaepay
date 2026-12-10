@@ -2,8 +2,19 @@ import { createPublicClient, encodeFunctionData, http, type Address, type Hex } 
 import { accountExecute } from './api';
 import { signDigest, hexToBytes } from './mldsa';
 
-const RPC_URL = process.env.NEXT_PUBLIC_RPC_URL ?? 'https://rpc-test.qday.info';
-const REGISTRY_ADDRESS = (process.env.NEXT_PUBLIC_REGISTRY_ADDRESS ?? '0xb0364Dad6C6B487394eda896557ac82411902DA2') as Address;
+const RPC_URL_ENV = process.env.NEXT_PUBLIC_RPC_URL;
+if (!RPC_URL_ENV) {
+    throw new Error('NEXT_PUBLIC_RPC_URL is not set. It is required; there is no fallback.');
+}
+const RPC_URL: string = RPC_URL_ENV as string;
+
+
+const REGISTRY_ENV = process.env.NEXT_PUBLIC_REGISTRY_ADDRESS;
+if (!REGISTRY_ENV) {
+    throw new Error('NEXT_PUBLIC_REGISTRY_ADDRESS is not set. It is required; there is no fallback.');
+}
+const REGISTRY: Address = REGISTRY_ENV as Address;
+
 
 const client = createPublicClient({ transport: http(RPC_URL) });
 
@@ -75,7 +86,7 @@ export async function registerMerchant(
         address: wallet.address as Address,
         abi: accountAbi,
         functionName: 'executeDigest',
-        args: [REGISTRY_ADDRESS, 0n, data, nonce],
+        args: [REGISTRY, 0n, data, nonce],
     });
 
     const signature = signDigest(
@@ -84,7 +95,7 @@ export async function registerMerchant(
     );
 
     const { txHash } = await accountExecute({
-        target: REGISTRY_ADDRESS,
+        target: REGISTRY,
         value: '0',
         data,
         nonce: nonce.toString(),
@@ -92,7 +103,7 @@ export async function registerMerchant(
     });
 
     const count = await client.readContract({
-        address: REGISTRY_ADDRESS,
+        address: REGISTRY,
         abi: registryAbi,
         functionName: 'merchantCount',
     });
@@ -100,4 +111,4 @@ export async function registerMerchant(
     return { txHash, merchantId: Number(count) };
 }
 
-export { REGISTRY_ADDRESS };
+export { REGISTRY };

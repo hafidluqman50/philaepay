@@ -142,12 +142,16 @@ func (repository *TransferRepository) GetByDigest(ctx context.Context, digest st
 	return transfer, true, nil
 }
 
-// ListReceipts returns the account's payments that carry an attestation, oldest first.
-func (repository *TransferRepository) ListReceipts(ctx context.Context, account string, limit int) ([]model.Transfer, error) {
+// ListReceiptsAfter returns the next page of the account's attested payments
+// after the (block_number, log_index) cursor. The cursor is the chain position,
+// so a caller can walk the whole history without re-reading a row (0010 §3.5).
+// It replaces the single fixed-cap read, which lost history silently.
+func (repository *TransferRepository) ListReceiptsAfter(ctx context.Context, account string, afterBlock uint64, afterLog uint, limit int) ([]model.Transfer, error) {
 	var transfers []model.Transfer
 	err := repository.DB.WithContext(ctx).
 		Where("lower(account) = lower(?) AND receipt_digest IS NOT NULL", account).
-		Order("block_time asc, log_index asc").
+		Where("(block_number > ? OR (block_number = ? AND log_index > ?))", afterBlock, afterBlock, afterLog).
+		Order("block_number asc, log_index asc").
 		Limit(limit).
 		Find(&transfers).Error
 	return transfers, err
