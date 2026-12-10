@@ -26,8 +26,7 @@ func Migrate(db *gorm.DB) error {
 		return err
 	}
 
-	// bills.interval_days (0007 §3.3.1): the column's own default fills existing
-	// rows, so no separate UPDATE is needed - and nothing here re-runs data.
+	// bills.interval_days (0007 §3.3.1): the column default covers existing rows.
 	if err := db.Exec("ALTER TABLE bills ADD COLUMN IF NOT EXISTS interval_days INTEGER NOT NULL DEFAULT 30").Error; err != nil {
 		return err
 	}
@@ -50,9 +49,9 @@ func Migrate(db *gorm.DB) error {
 		return err
 	}
 
-	// 0009: receipts is folded into transfers. Its backfill ran while the table
-	// still existed, so what is left is the drop itself; IF EXISTS keeps this a
-	// no-op on every later boot.
+	// 0009: receipts is folded into transfers, so the table itself goes. This
+	// function only shapes the schema; moving rows between tables is a one-time
+	// SQL job run by hand, never on boot.
 	if err := db.Exec("DROP TABLE IF EXISTS receipts, receipt_items").Error; err != nil {
 		return err
 	}
