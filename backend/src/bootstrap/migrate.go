@@ -79,7 +79,7 @@ func Migrate(db *gorm.DB) error {
 	}
 
 	// 0009: receipts is folded into transfers. The table is gone, not just unused.
-	if err := db.Exec("DROP TABLE IF EXISTS receipts").Error; err != nil {
+	if err := db.Exec("DROP TABLE IF EXISTS receipts, receipt_items").Error; err != nil {
 		return err
 	}
 
