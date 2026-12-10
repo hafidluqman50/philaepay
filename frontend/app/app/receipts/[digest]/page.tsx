@@ -130,14 +130,14 @@ export default function ReceiptPage() {
                         <div className="flex items-center justify-between gap-12">
                             <span className="flex items-center gap-8 font-[600] text-[16px]">
                                 <span className="pop flex h-[20px] w-[20px] items-center justify-center rounded-pill bg-green text-[12px]">✓</span>
-                                {isTransfer ? 'Confirmed on chain' : 'Verified receipt'}
+                                {isTransfer ? 'Confirmed on chain' : 'Receipt on chain'}
                             </span>
                             <Tag tone="verified">{isTransfer ? 'Transfer' : 'Post-quantum'}</Tag>
                         </div>
                         <div className="text-[14px] leading-[1.45] text-soft">
                             {isTransfer
                                 ? 'The account signed this transfer with ML-DSA-65 and the transfer is recorded in that transaction on Aevum.'
-                                : 'Signed by the merchant with ML-DSA-65, checked against the key registered when you paid, bound to this transfer on Aevum.'}
+                                : 'You signed this payment with ML-DSA-65. The receipt digest is recorded with the transfer in the ReceiptPaid event on Aevum.'}
                         </div>
                         <div className="grid grid-cols-[auto_1fr] gap-x-12 gap-y-4 text-[12px] text-muted">
                             <span>Receipt id</span>

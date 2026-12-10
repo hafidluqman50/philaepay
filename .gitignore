@@ -16,3 +16,5 @@ backend/backend
 frontend/tsconfig.tsbuildinfo
 frontend/.next/
 .vercel
+.demo-device-password.local
+*.bak.local

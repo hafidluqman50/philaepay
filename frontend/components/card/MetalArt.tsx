@@ -232,7 +232,6 @@ const MetalArt = ({ variant, address = '' }: MetalArtProps) => {
                         <Engraved fill="#9a9aa2" id={id} size={30} spacing={6} x={150} y={610}>SIGNED WITH</Engraved>
                         <Engraved id={id} size={58} spacing={2} weight={400} x={150} y={680}>ML-DSA-65</Engraved>
                         <Engraved fill="#c9c9d0" id={id} size={34} weight={400} x={150} y={800}>Money leaves this account only with your ML-DSA-65 signature, checked on Aevum.</Engraved>
-                        <Engraved fill="#c9c9d0" id={id} size={34} weight={400} x={150} y={852}>Your brake key can freeze it from the app at any time.</Engraved>
                         <Engraved fill="#8a8a92" id={id} size={30} spacing={1} weight={400} x={150} y={980}>Testnet · test tUSD8 only · an account card, not a payment card</Engraved>
                         <SmallMark id={id} s={110} x={1470} y={880} />
                     </>

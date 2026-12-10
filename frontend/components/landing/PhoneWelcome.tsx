@@ -37,7 +37,7 @@ export function PhoneWelcome() {
 
 <div className="stg flex flex-col gap-12">
                     <h1 className="font-[300] text-[36px] leading-[42px] tracking-[-.3px]">Payments you can actually read.</h1>
-                    <p className="font-[400] text-[15px] leading-[1.5] text-muted">Every payment carries a receipt from the merchant. You and your agent see where the money went.</p>
+                    <p className="font-[400] text-[15px] leading-[1.5] text-muted">Every payment to a registered shop carries a receipt on-chain. You and your agent see where the money went.</p>
                     <div className="mt-12 flex min-h-48 items-center justify-center rounded-button bg-red px-16 font-[600] text-[14px] tracking-[.4px] text-white">
                         Continue with email
                     </div>

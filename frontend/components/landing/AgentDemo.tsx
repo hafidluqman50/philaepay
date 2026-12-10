@@ -15,7 +15,7 @@ export function AgentDemo() {
             <div className={`${card} shadow-[inset_3px_0_0_var(--pp-red)]`}>
                 <div className={agentEyebrow}>From your agent</div>
                 <div className={question}>CloudBox renews in 2 days. You haven&apos;t opened it since 9 Nov. Stop it?</div>
-                <div className={`${small} mt-6`}>Based on a usage record signed by CloudBox.</div>
+                <div className={`${small} mt-6`}>Based on your receipts and bills.</div>
                 <div className="mt-16 grid grid-cols-2 gap-8">
                     <button className={btnWhite} onClick={() => setMessage('Stopped. No transaction sent; CloudBox will not renew.')} type="button">
                         Stop it
@@ -30,7 +30,7 @@ export function AgentDemo() {
             <div className={`${card} shadow-[inset_3px_0_0_var(--pp-red)]`}>
                 <div className={agentEyebrow}>From your agent</div>
                 <div className={question}>News+ raised its price from 0.010 to 0.015. Keep paying it?</div>
-                <div className={`${small} mt-6`}>Compared across two signed receipts.</div>
+                <div className={`${small} mt-6`}>Compared across your last two receipts.</div>
             </div>
         </div>
     );

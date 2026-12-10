@@ -5,15 +5,15 @@ import { useState } from 'react';
 const faqs: [string, string][] = [
     [
         'Is PhilaePay custodial?',
-        'No. Your 12-word recovery phrase is generated in your browser, encrypted with your device password and stored only on your device. We keep your email and your public address, nothing else.',
+        'No. Your 24-word recovery phrase is made in your browser and derives your ML-DSA-65 key. The key is encrypted with your device password and stays on your device. We keep your public address, nothing else.',
     ],
     [
         'Can I pay someone who is not a registered merchant?',
-        'Yes. Any address can receive tUSD8. The payment simply shows "No receipt", because there is no merchant signature to check.',
+        'Yes. Any address can receive tUSD8. The payment simply shows "No receipt", because it does not go through a registered shop.',
     ],
     [
         'What does post-quantum mean here?',
-        'Merchants sign receipts with ML-DSA-65, a NIST-standardised signature scheme designed to resist quantum computers. The signing key is recorded on Aevum, so anyone can check a receipt against the key that was valid when you paid.',
+        'Your account is a smart account owned by an ML-DSA-65 key, the NIST-standardised signature scheme (FIPS 204) designed to resist quantum computers. Aevum checks that signature on-chain before any money moves. No ECDSA key can move your funds.',
     ],
     [
         'What can the agent do with my money?',
